@@ -141,10 +141,31 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val linkParseState by viewModel.linkParseState.collectAsStateWithLifecycle()
     val nowPlayingExpanded by viewModel.nowPlayingExpanded.collectAsStateWithLifecycle()
+    val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+    val isScanningDevice by viewModel.isScanningDevice.collectAsStateWithLifecycle()
+    val lastScanSummary by viewModel.lastScanSummary.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(ResonaDestination.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var menuTrack by remember { mutableStateOf<TrackEntity?>(null) }
+
+    // Runtime audio permission launcher (READ_MEDIA_AUDIO on API 33+, READ_EXTERNAL_STORAGE on API <= 32)
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshAudioPermissionState(scanIfGranted = granted)
+        if (!granted) {
+            viewModel.emitMessage("Audio access denied — allow it in Settings or use Pick Files.")
+        }
+    }
+
+    val requestScanDeviceMusic = {
+        if (com.example.data.importmedia.AudioPermissionHelper.hasAudioPermission(context)) {
+            viewModel.scanDeviceMusic(silentIfNoneNew = false)
+        } else {
+            audioPermissionLauncher.launch(com.example.data.importmedia.AudioPermissionHelper.requiredAudioPermission)
+        }
+    }
 
     // Request POST_NOTIFICATIONS on Android 13+ once for playback notification
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -289,6 +310,9 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 currentTrackId = currentTrack?.id,
                                 playback = playback,
                                 audioOutput = audioOutput,
+                                hasAudioPermission = hasAudioPermission,
+                                isScanningDevice = isScanningDevice,
+                                onScanDeviceClick = requestScanDeviceMusic,
                                 onSelectMood = viewModel::setMoodFilter,
                                 onPlayTrack = viewModel::playTrack,
                                 onShuffleAll = { list -> viewModel.playAll(list, shuffle = true) },
@@ -305,6 +329,10 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 playlistRefs = playlistRefs,
                                 currentTrackId = currentTrack?.id,
                                 playback = playback,
+                                hasAudioPermission = hasAudioPermission,
+                                isScanningDevice = isScanningDevice,
+                                lastScanSummary = lastScanSummary,
+                                onScanDeviceClick = requestScanDeviceMusic,
                                 onImportClick = openImportPicker,
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayAll = viewModel::playAll,

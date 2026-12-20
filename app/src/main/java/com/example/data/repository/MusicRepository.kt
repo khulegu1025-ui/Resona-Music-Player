@@ -27,7 +27,11 @@ class MusicRepository(
 
     suspend fun getTrackById(id: Long): TrackEntity? = trackDao.getTrackById(id)
 
+    suspend fun getAllAudioUris(): List<String> = trackDao.getAllAudioUris()
+
     suspend fun addTrack(track: TrackEntity): Long = trackDao.insertTrack(track)
+
+    suspend fun addTracks(tracks: List<TrackEntity>) = trackDao.insertTracks(tracks)
 
     suspend fun updateTrack(track: TrackEntity) = trackDao.updateTrack(track)
 

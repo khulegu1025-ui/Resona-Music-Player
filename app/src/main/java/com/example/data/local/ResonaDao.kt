@@ -33,6 +33,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE audioUri = :uri LIMIT 1")
     suspend fun getTrackByUri(uri: String): TrackEntity?
 
+    @Query("SELECT audioUri FROM tracks WHERE audioUri != ''")
+    suspend fun getAllAudioUris(): List<String>
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun countTracks(): Int
 

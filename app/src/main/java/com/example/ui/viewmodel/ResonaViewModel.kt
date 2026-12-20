@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
+    LOCAL("Local Music"),
     FAVORITES("Favorites"),
-    LOCAL("Imported"),
     VIDEO("Videos"),
     PLAYLISTS("Playlists"),
 }
@@ -51,6 +51,7 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
     private val playback = app.playbackController
     private val eqEngine = app.audioEffectsEngine
     private val importer = app.localMediaImporter
+    private val deviceScanner = app.deviceAudioScanner
     private val parser = app.oEmbedParserService
     private val downloader = app.mediaDownloadManager
 
@@ -99,6 +100,17 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _openTrackInfoId = MutableStateFlow<Long?>(null)
     val openTrackInfoId: StateFlow<Long?> = _openTrackInfoId.asStateFlow()
 
+    private val _hasAudioPermission = MutableStateFlow(
+        com.example.data.importmedia.AudioPermissionHelper.hasAudioPermission(app)
+    )
+    val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
+
+    private val _isScanningDevice = MutableStateFlow(false)
+    val isScanningDevice: StateFlow<Boolean> = _isScanningDevice.asStateFlow()
+
+    private val _lastScanSummary = MutableStateFlow<String?>(null)
+    val lastScanSummary: StateFlow<String?> = _lastScanSummary.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
@@ -111,6 +123,10 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
                     playback.clearError()
                 }
             }
+        }
+        // Automatically detect songs on the phone if permission was already granted
+        if (_hasAudioPermission.value) {
+            scanDeviceMusic(silentIfNoneNew = true)
         }
     }
 
@@ -221,6 +237,54 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             _snackbarEvents.tryEmit("Updated \"${title.trim().ifBlank { track.title }}\"")
+        }
+    }
+
+    fun refreshAudioPermissionState(scanIfGranted: Boolean = true) {
+        val granted = com.example.data.importmedia.AudioPermissionHelper.hasAudioPermission(app)
+        _hasAudioPermission.value = granted
+        if (granted && scanIfGranted) {
+            scanDeviceMusic(silentIfNoneNew = false)
+        }
+    }
+
+    fun scanDeviceMusic(
+        includeShortClips: Boolean = false,
+        silentIfNoneNew: Boolean = false,
+    ) {
+        if (_isScanningDevice.value) return
+        val granted = com.example.data.importmedia.AudioPermissionHelper.hasAudioPermission(app)
+        _hasAudioPermission.value = granted
+        if (!granted) {
+            _lastScanSummary.value = "Audio permission needed to detect songs on your phone."
+            return
+        }
+
+        viewModelScope.launch {
+            _isScanningDevice.value = true
+            deviceScanner.scanAllDeviceAudio(includeShortClips = includeShortClips)
+                .onSuccess { detected ->
+                    val existingUris = musicRepo.getAllAudioUris().toHashSet()
+                    val newTracks = detected.filter { it.audioUri !in existingUris }
+                    if (newTracks.isNotEmpty()) {
+                        musicRepo.addTracks(newTracks)
+                    }
+                    val summary = when {
+                        detected.isEmpty() -> "No audio files found on phone storage yet."
+                        newTracks.isNotEmpty() -> "Detected ${newTracks.size} new song(s) (${detected.size} total on phone)."
+                        else -> "Library up to date (${detected.size} song(s) on phone)."
+                    }
+                    _lastScanSummary.value = summary
+                    if (!silentIfNoneNew || newTracks.isNotEmpty()) {
+                        _snackbarEvents.tryEmit(summary)
+                    }
+                }
+                .onFailure { err ->
+                    val msg = "Scan failed: ${err.localizedMessage ?: "Permission denied"}"
+                    _lastScanSummary.value = msg
+                    if (!silentIfNoneNew) _snackbarEvents.tryEmit(msg)
+                }
+            _isScanningDevice.value = false
         }
     }
 

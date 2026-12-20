@@ -146,9 +146,9 @@ fun SettingsScreen(
         item {
             SettingsCard(title = "Offline Privacy & Compliance", icon = Icons.Rounded.Shield) {
                 Text(
-                    text = "• Zero broad storage permissions — uses Android SAF & Photo Picker.\n" +
+                    text = "• Audio-only permission (READ_MEDIA_AUDIO) scans local songs on your phone — no broad photo/video storage permissions.\n" +
                         "• Link parser uses public Spotify/YouTube oEmbed metadata endpoints.\n" +
-                        "• Direct offline downloads work only with copyright-permissive HTTP(S) MP3/MP4 URLs.\n" +
+                        "• Direct offline downloads work only with copyright-permissive HTTP(S) MP3/MP4 URLs (Spotify DRM streams cannot be ripped).\n" +
                         "• All tracks, playlists, lyrics, and EQ profiles live locally on your device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

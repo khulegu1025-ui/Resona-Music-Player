@@ -77,21 +77,28 @@ class OEmbedParserService(
             }
             val body = response.body?.string().orEmpty()
             val json = JSONObject(body)
-            val rawTitle = json.optString("title").ifBlank { "Spotify Track" }
+            val pathLower = Uri.parse(url).path?.lowercase().orEmpty()
+            val contentKind = when {
+                pathLower.contains("/playlist/") -> "Playlist"
+                pathLower.contains("/album/") -> "Album"
+                pathLower.contains("/episode/") -> "Episode"
+                else -> "Track"
+            }
+            val rawTitle = json.optString("title").ifBlank { "Spotify $contentKind" }
             val parts = rawTitle.split(" - ", " – ", limit = 2)
             val title = parts.first().trim()
-            val artist = if (parts.size > 1) parts[1].trim() else json.optString("author_name").ifBlank { "Spotify Artist" }
+            val artist = if (parts.size > 1) parts[1].trim() else json.optString("author_name").ifBlank { "Spotify $contentKind" }
             val thumb = json.optString("thumbnail_url").takeIf { it.isNotBlank() }
             return ParsedMediaLink(
                 originalUrl = url,
                 sourceKind = LinkSourceKind.SPOTIFY,
                 title = title,
                 artist = artist,
-                album = "Spotify Metadata",
+                album = "Spotify $contentKind",
                 thumbnailUrl = thumb,
                 isDirectDownloadable = false,
                 detectedFormat = "LINK",
-                complianceNote = "Public Spotify metadata fetched via oEmbed. DRM audio is not downloaded—save as a reference card and attach your licensed local MP3 or MP4 anytime.",
+                complianceNote = "Spotify encrypts all streams with DRM and prohibits downloading MP3 files through its Terms of Service. Only public metadata is available—save this $contentKind card and pair or match it with offline MP3/FLAC files on your phone, or use a direct royalty-free MP3/MP4 URL below.",
             )
         }
     }

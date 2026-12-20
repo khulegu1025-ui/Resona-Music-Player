@@ -41,6 +41,8 @@ class ResonaApplication : Application() {
         private set
     lateinit var localMediaImporter: LocalMediaImporter
         private set
+    lateinit var deviceAudioScanner: com.example.data.importmedia.DeviceAudioScanner
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +65,7 @@ class ResonaApplication : Application() {
             trackDao = database.trackDao(),
         )
         localMediaImporter = LocalMediaImporter(this)
+        deviceAudioScanner = com.example.data.importmedia.DeviceAudioScanner(this)
 
         playbackController.onTrackStartedCallback = { trackId ->
             applicationScope.launch {

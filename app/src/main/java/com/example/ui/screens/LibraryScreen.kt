@@ -27,7 +27,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -65,6 +68,10 @@ fun LibraryScreen(
     playlistRefs: List<PlaylistTrackCrossRef>,
     currentTrackId: Long?,
     playback: ActivePlaybackState,
+    hasAudioPermission: Boolean,
+    isScanningDevice: Boolean,
+    lastScanSummary: String?,
+    onScanDeviceClick: () -> Unit,
     onImportClick: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>, Boolean) -> Unit,
     onPlayAll: (List<TrackEntity>, Boolean) -> Unit,
@@ -74,9 +81,15 @@ fun LibraryScreen(
     onDeletePlaylist: (PlaylistEntity) -> Unit,
     bottomPadding: PaddingValues,
 ) {
-    var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var selectedFilter by remember { mutableStateOf(LibraryFilter.LOCAL) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var expandedPlaylistId by remember { mutableStateOf<Long?>(null) }
+
+    val localCount = remember(allTracks) {
+        allTracks.count {
+            it.sourceEnum == TrackSourceType.LOCAL_IMPORT || it.sourceEnum == TrackSourceType.DIRECT_DOWNLOAD
+        }
+    }
 
     val displayedTracks = remember(allTracks, selectedFilter) {
         when (selectedFilter) {
@@ -115,7 +128,7 @@ fun LibraryScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "${allTracks.size} tracks · ${playlists.size} playlists · Offline Ready",
+                        text = "$localCount phone songs · ${allTracks.size} total · ${playlists.size} playlists",
                         style = MonoTimeStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -132,53 +145,100 @@ fun LibraryScreen(
             }
         }
 
-        // Import Local Audio/Video banner
+        // Dedicated Local Music Auto-Scan Card
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-                    .clickable(onClick = onImportClick)
-                    .testTag("library_import_card"),
+                    .border(
+                        1.dp,
+                        if (!hasAudioPermission) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        RoundedCornerShape(20.dp),
+                    )
+                    .testTag("library_local_music_card"),
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isScanningDevice) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Smartphone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Local Music (On Phone)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = lastScanSummary ?: if (hasAudioPermission) {
+                                    "$localCount song(s) detected on your device"
+                                } else {
+                                    "Allow audio access to auto-detect all songs on your phone"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Import Local Music & Video",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "MP3, FLAC, WAV, M4A, MP4 · Auto-extracts cover & tags",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Button(
-                        onClick = onImportClick,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("library_import_button"),
-                    ) {
-                        Text("Import")
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onScanDeviceClick,
+                            enabled = !isScanningDevice,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("library_scan_device_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (hasAudioPermission) Icons.Rounded.Refresh else Icons.Rounded.Smartphone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isScanningDevice -> "Scanning…"
+                                    hasAudioPermission -> "Rescan Phone"
+                                    else -> "Scan Phone Songs"
+                                },
+                                maxLines = 1,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onImportClick,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("library_import_button"),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pick Files", maxLines = 1)
+                        }
                     }
                 }
             }
@@ -303,7 +363,11 @@ fun LibraryScreen(
                         title = "Nothing here yet",
                         subtitle = when (selectedFilter) {
                             LibraryFilter.FAVORITES -> "Tap the heart on any track to keep it handy here."
-                            LibraryFilter.LOCAL -> "Import MP3, FLAC, WAV, or MP4 files from your device."
+                            LibraryFilter.LOCAL -> if (hasAudioPermission) {
+                                "No music files detected on your phone yet. Tap \"Rescan Phone\" above or \"Pick Files\" to import."
+                            } else {
+                                "Tap \"Scan Phone Songs\" above to grant audio access and automatically load all songs from your phone."
+                            }
                             LibraryFilter.VIDEO -> "Link a companion MP4 video to any track from its menu."
                             else -> "Import local music files to build your offline collection."
                         },
