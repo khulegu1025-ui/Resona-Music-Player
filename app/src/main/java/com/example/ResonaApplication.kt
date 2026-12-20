@@ -82,8 +82,12 @@ class ResonaApplication : Application() {
                 bandLevelsMb = prefs.bandLevelsMb,
                 bassStrength = prefs.bassBoost,
                 virtualizerStrength = prefs.virtualizer,
+                preampGainMb = prefs.preampGainMb,
+                reverbPreset = prefs.reverbPreset,
+                balance = prefs.channelBalance,
             )
             playbackController.setShuffleAndRepeat(prefs.shuffleEnabled, prefs.repeatMode)
+            playbackController.setPlaybackParameters(prefs.playbackSpeed, prefs.playbackPitch)
         }
     }
 

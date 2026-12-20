@@ -202,12 +202,12 @@ fun SearchScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Link Parser & Downloader",
+                                text = "Link Parser & Batch Downloader",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Spotify / YouTube oEmbed + direct MP3/MP4 URLs",
+                                text = ".m3u playlists, RSS feeds, multi-URL batches & oEmbed",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -219,8 +219,9 @@ fun SearchScreen(
                     OutlinedTextField(
                         value = linkInput,
                         onValueChange = { linkInput = it },
-                        placeholder = { Text("https://open.spotify.com/track/… or direct .mp3") },
-                        singleLine = true,
+                        placeholder = { Text("Paste direct .mp3/.mp4 URLs (one per line), .m3u playlist, RSS feed, or Spotify/YouTube link") },
+                        minLines = 1,
+                        maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
                         trailingIcon = {
                             if (linkInput.isNotEmpty()) {
@@ -258,9 +259,9 @@ fun SearchScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Fetching…")
+                                Text("Analyzing…")
                             } else {
-                                Text("Fetch Details")
+                                Text("Fetch / Parse")
                             }
                         }
                     }
@@ -284,6 +285,7 @@ fun SearchScreen(
 
                         is LinkParseUiState.Success -> {
                             val parsed = linkParseState.result
+                            val hasBatch = parsed.batchItems.isNotEmpty()
                             Spacer(modifier = Modifier.height(14.dp))
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -325,18 +327,64 @@ fun SearchScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
 
-                                    if (parsed.isDirectDownloadable) {
+                                    if (hasBatch) {
                                         Spacer(modifier = Modifier.height(10.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf("MP3", "MP4").forEach { fmt ->
-                                                FilterChip(
-                                                    selected = selectedFormat == fmt,
-                                                    onClick = { selectedFormat = fmt },
-                                                    label = { Text(fmt) },
-                                                )
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                parsed.batchItems.take(6).forEachIndexed { idx, item ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Text(
+                                                            text = "${idx + 1}. ${item.title}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = item.detectedFormat,
+                                                            style = MonoTimeStyle,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    }
+                                                }
+                                                if (parsed.batchItems.size > 6) {
+                                                    Text(
+                                                        text = "…and ${parsed.batchItems.size - 6} more track(s)",
+                                                        style = MonoTimeStyle,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+
+                                    if (parsed.isDirectDownloadable) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        if (!hasBatch) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                listOf("MP3", "MP4").forEach { fmt ->
+                                                    FilterChip(
+                                                        selected = selectedFormat == fmt,
+                                                        onClick = { selectedFormat = fmt },
+                                                        label = { Text(fmt) },
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
                                         Button(
                                             onClick = { onStartDownload(parsed, selectedFormat) },
                                             shape = CircleShape,
@@ -346,7 +394,10 @@ fun SearchScreen(
                                         ) {
                                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Download $selectedFormat Offline")
+                                            Text(
+                                                if (hasBatch) "Download All (${parsed.batchItems.size})"
+                                                else "Download $selectedFormat Offline"
+                                            )
                                         }
                                     } else {
                                         Spacer(modifier = Modifier.height(10.dp))

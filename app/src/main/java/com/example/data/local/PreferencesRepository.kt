@@ -3,11 +3,13 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.RepeatModeState
+import com.example.playback.ReverbPresetOption
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,6 +23,11 @@ data class UserPreferences(
     val bandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     val bassBoost: Int = 0,
     val virtualizer: Int = 0,
+    val preampGainMb: Int = 0,
+    val reverbPreset: ReverbPresetOption = ReverbPresetOption.NONE,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val channelBalance: Float = 0f,
     val bluetoothAutoResume: Boolean = true,
     val bluetoothAutoPause: Boolean = true,
     val shuffleEnabled: Boolean = false,
@@ -49,6 +56,11 @@ class PreferencesRepository(private val context: Context) {
         val BAND_LEVELS = stringPreferencesKey("band_levels_mb")
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val VIRTUALIZER = intPreferencesKey("virtualizer")
+        val PREAMP_GAIN = intPreferencesKey("preamp_gain_mb")
+        val REVERB_PRESET = stringPreferencesKey("reverb_preset")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val PLAYBACK_PITCH = floatPreferencesKey("playback_pitch")
+        val CHANNEL_BALANCE = floatPreferencesKey("channel_balance")
         val BT_AUTO_RESUME = booleanPreferencesKey("bt_auto_resume")
         val BT_AUTO_PAUSE = booleanPreferencesKey("bt_auto_pause")
         val SHUFFLE = booleanPreferencesKey("shuffle_enabled")
@@ -73,6 +85,9 @@ class PreferencesRepository(private val context: Context) {
         val repeat = runCatching {
             RepeatModeState.valueOf(prefs[Keys.REPEAT_MODE] ?: RepeatModeState.ALL.name)
         }.getOrDefault(RepeatModeState.ALL)
+        val reverb = runCatching {
+            ReverbPresetOption.valueOf(prefs[Keys.REVERB_PRESET] ?: ReverbPresetOption.NONE.name)
+        }.getOrDefault(ReverbPresetOption.NONE)
         val bands = (prefs[Keys.BAND_LEVELS] ?: "0,0,0,0,0")
             .split(",")
             .mapNotNull { it.trim().toIntOrNull() }
@@ -84,6 +99,11 @@ class PreferencesRepository(private val context: Context) {
             bandLevelsMb = bands,
             bassBoost = prefs[Keys.BASS_BOOST] ?: 0,
             virtualizer = prefs[Keys.VIRTUALIZER] ?: 0,
+            preampGainMb = prefs[Keys.PREAMP_GAIN] ?: 0,
+            reverbPreset = reverb,
+            playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
+            playbackPitch = prefs[Keys.PLAYBACK_PITCH] ?: 1.0f,
+            channelBalance = prefs[Keys.CHANNEL_BALANCE] ?: 0f,
             bluetoothAutoResume = prefs[Keys.BT_AUTO_RESUME] ?: true,
             bluetoothAutoPause = prefs[Keys.BT_AUTO_PAUSE] ?: true,
             shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
@@ -126,6 +146,25 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.BASS_BOOST] = bassBoost.coerceIn(0, 1000)
             it[Keys.VIRTUALIZER] = virtualizer.coerceIn(0, 1000)
         }
+    }
+
+    suspend fun setPreampGain(gainMb: Int) {
+        context.resonaDataStore.edit { it[Keys.PREAMP_GAIN] = gainMb.coerceIn(0, 1200) }
+    }
+
+    suspend fun setReverbPreset(preset: ReverbPresetOption) {
+        context.resonaDataStore.edit { it[Keys.REVERB_PRESET] = preset.name }
+    }
+
+    suspend fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float) {
+        context.resonaDataStore.edit {
+            it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f)
+            it[Keys.PLAYBACK_PITCH] = pitch.coerceIn(0.75f, 1.25f)
+        }
+    }
+
+    suspend fun setChannelBalance(balance: Float) {
+        context.resonaDataStore.edit { it[Keys.CHANNEL_BALANCE] = balance.coerceIn(-1f, 1f) }
     }
 
     suspend fun setBluetoothAutoResume(enabled: Boolean) {

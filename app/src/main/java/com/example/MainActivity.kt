@@ -144,6 +144,7 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val isScanningDevice by viewModel.isScanningDevice.collectAsStateWithLifecycle()
     val lastScanSummary by viewModel.lastScanSummary.collectAsStateWithLifecycle()
+    val sleepTimerSecondsLeft by viewModel.sleepTimerSecondsLeft.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(ResonaDestination.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -336,6 +337,11 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 onImportClick = openImportPicker,
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayAll = viewModel::playAll,
+                                onQueueSelected = viewModel::queueSelectedTracks,
+                                onAddSelectedToPlaylist = viewModel::addSelectedToPlaylist,
+                                onFavoriteSelected = { viewModel.favoriteSelectedTracks(it, markFavorite = true) },
+                                onDeleteSelected = viewModel::deleteSelectedTracks,
+                                onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onMoreClick = { menuTrack = it },
                                 onCreatePlaylist = viewModel::createPlaylist,
@@ -368,10 +374,19 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 activePresetName = prefs.activePresetName,
                                 presets = presets,
                                 audioOutput = audioOutput,
+                                playbackSpeed = playback.playbackSpeed,
+                                playbackPitch = playback.playbackPitch,
+                                sleepTimerSecondsLeft = sleepTimerSecondsLeft,
                                 onToggleEnabled = viewModel::setEqEnabled,
                                 onBandChange = viewModel::setEqBand,
                                 onBassBoostChange = viewModel::setBassBoost,
                                 onVirtualizerChange = viewModel::setVirtualizer,
+                                onPreampGainChange = viewModel::setPreampGain,
+                                onReverbPresetChange = viewModel::setReverbPreset,
+                                onChannelBalanceChange = viewModel::setChannelBalance,
+                                onSpeedAndPitchChange = viewModel::setPlaybackSpeedAndPitch,
+                                onSleepTimerMinutesChange = viewModel::setSleepTimerMinutes,
+                                onResetAdvancedAudio = viewModel::resetAdvancedAudio,
                                 onSelectPreset = viewModel::applyPreset,
                                 onSaveCustomPreset = viewModel::saveCustomPreset,
                                 onDeleteCustomPreset = viewModel::deleteCustomPreset,
@@ -411,6 +426,7 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                     allTracks = allTracks,
                     playback = playback,
                     audioOutput = audioOutput,
+                    sleepTimerSecondsLeft = sleepTimerSecondsLeft,
                     onCollapse = { viewModel.setNowPlayingExpanded(false) },
                     onPlayPause = viewModel::togglePlayPause,
                     onSeekTo = viewModel::seekTo,

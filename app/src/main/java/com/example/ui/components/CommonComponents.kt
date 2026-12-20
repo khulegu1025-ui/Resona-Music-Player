@@ -7,10 +7,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Headphones
@@ -219,6 +222,7 @@ fun AnimatedEqualizerBars(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TrackListRow(
     track: TrackEntity,
@@ -229,11 +233,14 @@ fun TrackListRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailingTime: Boolean = true,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
-    val bgColor = if (isActive) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-    } else {
-        Color.Transparent
+    val bgColor = when {
+        selectionMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+        else -> Color.Transparent
     }
 
     Surface(
@@ -241,27 +248,74 @@ fun TrackListRow(
         shape = RoundedCornerShape(16.dp),
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (selectionMode && isSelected) {
+                    Modifier.border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        RoundedCornerShape(16.dp),
+                    )
+                } else Modifier
+            )
             .testTag("track_row_${track.id}")
-            .clickable(onClick = onPlayClick),
+            .let { base ->
+                if (onLongClick != null) {
+                    base.combinedClickable(
+                        onClick = onPlayClick,
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    base.clickable(onClick = onPlayClick)
+                }
+            },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 8.dp, end = if (selectionMode) 12.dp else 2.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.size(54.dp)) {
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary
+                            else Color.Transparent
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+
+            Box(modifier = Modifier.size(50.dp)) {
                 TrackCoverArt(
                     coverKey = track.coverKey,
                     coverUri = track.coverUri,
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(11.dp),
                 )
-                if (isActive) {
+                if (isActive && !selectionMode) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(11.dp))
                             .background(Color.Black.copy(alpha = 0.48f)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -294,7 +348,7 @@ fun TrackListRow(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = "${track.artist} · ${track.album}",
                     style = MaterialTheme.typography.bodySmall,
@@ -302,7 +356,7 @@ fun TrackListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -317,7 +371,7 @@ fun TrackListRow(
                         container = if (track.sourceEnum == TrackSourceType.LINK_BOOKMARK) {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         } else {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                         },
                     )
                     if (trailingTime && track.durationMs > 0L) {
@@ -328,7 +382,7 @@ fun TrackListRow(
                         )
                     } else if (track.sourceEnum == TrackSourceType.LINK_BOOKMARK) {
                         Text(
-                            text = "Attach local file",
+                            text = "Reference card",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -336,28 +390,30 @@ fun TrackListRow(
                 }
             }
 
-            IconButton(
-                onClick = onFavoriteClick,
-                modifier = Modifier.testTag("fav_track_${track.id}"),
-            ) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = stringResource(R.string.cd_favorite),
-                    tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            if (!selectionMode) {
+                IconButton(
+                    onClick = onFavoriteClick,
+                    modifier = Modifier.testTag("fav_track_${track.id}"),
+                ) {
+                    Icon(
+                        imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = stringResource(R.string.cd_favorite),
+                        tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
 
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.testTag("more_track_${track.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.cd_more_options),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.testTag("more_track_${track.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.cd_more_options),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }

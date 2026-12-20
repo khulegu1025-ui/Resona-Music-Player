@@ -202,6 +202,7 @@ fun NowPlayingScreen(
     allTracks: List<TrackEntity>,
     playback: ActivePlaybackState,
     audioOutput: AudioOutputStatus,
+    sleepTimerSecondsLeft: Int = 0,
     onCollapse: () -> Unit,
     onPlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -404,7 +405,23 @@ fun NowPlayingScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     FormatBadge(label = track.formatBadge)
-                                    if (track.bitrateKbps > 0) {
+                                    if (kotlin.math.abs(playback.playbackSpeed - 1.0f) > 0.01f) {
+                                        FormatBadge(
+                                            label = String.format(java.util.Locale.US, "%.2fx", playback.playbackSpeed),
+                                            accent = MaterialTheme.colorScheme.primary,
+                                            container = MaterialTheme.colorScheme.primaryContainer,
+                                        )
+                                    }
+                                    if (sleepTimerSecondsLeft > 0) {
+                                        val mins = sleepTimerSecondsLeft / 60
+                                        val secs = sleepTimerSecondsLeft % 60
+                                        FormatBadge(
+                                            label = String.format(java.util.Locale.US, "SLEEP %02d:%02d", mins, secs),
+                                            accent = MaterialTheme.colorScheme.tertiary,
+                                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                                        )
+                                    }
+                                    if (track.bitrateKbps > 0 && sleepTimerSecondsLeft == 0) {
                                         FormatBadge(
                                             label = "${track.bitrateKbps} kbps",
                                             accent = MaterialTheme.colorScheme.onSurfaceVariant,

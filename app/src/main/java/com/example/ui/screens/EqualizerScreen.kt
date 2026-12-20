@@ -4,10 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +26,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,32 +61,54 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AudioOutputStatus
 import com.example.data.model.EqualizerPresetEntity
 import com.example.data.model.FormatUtils
 import com.example.playback.EqHardwareState
+import com.example.playback.ReverbPresetOption
 import com.example.ui.components.AudioOutputBadge
 import com.example.ui.components.FormatBadge
 import com.example.ui.theme.MonoTimeStyle
+import java.util.Locale
+import kotlin.math.abs
 
-@OptIn(ExperimentalFoundationApi::class)
+private enum class EqRackTab(val label: String, val icon: ImageVector) {
+    BANDS("EQ Bands", Icons.Rounded.Equalizer),
+    SPATIAL("Spatial & Reverb", Icons.Rounded.SurroundSound),
+    SPEED("Speed & Timer", Icons.Rounded.Speed),
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun EqualizerScreen(
     eqState: EqHardwareState,
     activePresetName: String,
     presets: List<EqualizerPresetEntity>,
     audioOutput: AudioOutputStatus,
+    playbackSpeed: Float,
+    playbackPitch: Float,
+    sleepTimerSecondsLeft: Int,
     onToggleEnabled: (Boolean) -> Unit,
     onBandChange: (Int, Int) -> Unit,
     onBassBoostChange: (Int) -> Unit,
     onVirtualizerChange: (Int) -> Unit,
+    onPreampGainChange: (Int) -> Unit,
+    onReverbPresetChange: (ReverbPresetOption) -> Unit,
+    onChannelBalanceChange: (Float) -> Unit,
+    onSpeedAndPitchChange: (Float, Float) -> Unit,
+    onSleepTimerMinutesChange: (Int) -> Unit,
+    onResetAdvancedAudio: () -> Unit,
     onSelectPreset: (EqualizerPresetEntity) -> Unit,
     onSaveCustomPreset: (String) -> Unit,
     onDeleteCustomPreset: (EqualizerPresetEntity) -> Unit,
     bottomPadding: PaddingValues,
 ) {
+    var selectedTab by remember { mutableStateOf(EqRackTab.BANDS) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -99,14 +130,17 @@ fun EqualizerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Equalizer",
+                        text = "Audio Lab",
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Preset: $activePresetName",
+                        text = "Profile: $activePresetName" +
+                            if (abs(playbackSpeed - 1f) > 0.01f) {
+                                " · ${String.format(Locale.US, "%.2fx", playbackSpeed)}"
+                            } else "",
                         style = MonoTimeStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -131,217 +165,616 @@ fun EqualizerScreen(
 
         // Output & DSP badge row
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AudioOutputBadge(status = audioOutput)
-                FormatBadge(
-                    label = if (eqState.isHardwareAttached) "HW DSP ACTIVE" else "STUDIO PROFILE",
-                    accent = if (eqState.isHardwareAttached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
-                    container = if (eqState.isHardwareAttached) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                )
+                item { AudioOutputBadge(status = audioOutput) }
+                item {
+                    FormatBadge(
+                        label = if (eqState.isHardwareAttached) "HW EQ ACTIVE" else "STUDIO PROFILE",
+                        accent = if (eqState.isHardwareAttached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                        container = if (eqState.isHardwareAttached) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+                if (eqState.preampGainMb > 0) {
+                    item {
+                        FormatBadge(
+                            label = "PRE +${String.format(Locale.US, "%.1f", eqState.preampGainMb / 100f)} dB",
+                            accent = MaterialTheme.colorScheme.primary,
+                            container = MaterialTheme.colorScheme.primaryContainer,
+                        )
+                    }
+                }
+                if (eqState.reverbPreset != ReverbPresetOption.NONE) {
+                    item {
+                        FormatBadge(
+                            label = eqState.reverbPreset.label.uppercase(),
+                            accent = MaterialTheme.colorScheme.secondary,
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        )
+                    }
+                }
+                if (sleepTimerSecondsLeft > 0) {
+                    item {
+                        val m = sleepTimerSecondsLeft / 60
+                        val s = sleepTimerSecondsLeft % 60
+                        FormatBadge(
+                            label = String.format(Locale.US, "SLEEP %02d:%02d", m, s),
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                        )
+                    }
+                }
             }
         }
 
-        // Live Frequency Response Curve Card
+        // Studio Rack Segmented Tabs
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    EqRackTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { selectedTab = tab }
+                                .padding(horizontal = 8.dp, vertical = 12.dp)
+                                .testTag("eq_tab_${tab.name.lowercase()}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = tab.label.substringBefore(" "),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        when (selectedTab) {
+            EqRackTab.BANDS -> {
+                // Live Frequency Response Curve Card
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Frequency Response",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Text(
+                                    text = "${eqState.minLevelMb / 100}dB to +${eqState.maxLevelMb / 100}dB",
+                                    style = MonoTimeStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            FrequencyCurveCanvas(
+                                bandLevelsMb = eqState.bandLevelsMb,
+                                minMb = eqState.minLevelMb,
+                                maxMb = eqState.maxLevelMb,
+                                enabled = eqState.enabled,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                glowColor = MaterialTheme.colorScheme.secondary,
+                                gridColor = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(132.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Curated & custom presets shelf
+                item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Frequency Response",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
                         Text(
-                            text = "${eqState.minLevelMb / 100}dB to +${eqState.maxLevelMb / 100}dB",
-                            style = MonoTimeStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Sound Profiles",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
                         )
+                        TextButton(
+                            onClick = { showSaveDialog = true },
+                            modifier = Modifier.testTag("eq_save_preset_btn"),
+                        ) {
+                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Save Custom")
+                        }
                     }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(presets, key = { "preset_${it.id}" }) { preset ->
+                            val selected = activePresetName.equals(preset.name, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(14.dp),
+                                    )
+                                    .combinedClickable(
+                                        onClick = { onSelectPreset(preset) },
+                                        onLongClick = { if (!preset.isBuiltIn) onDeleteCustomPreset(preset) },
+                                    )
+                                    .testTag("eq_preset_${preset.name.lowercase().replace(" ", "_")}"),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = preset.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (preset.isBuiltIn) "Curated" else "Custom (hold to delete)",
+                                        style = MonoTimeStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    FrequencyCurveCanvas(
-                        bandLevelsMb = eqState.bandLevelsMb,
-                        minMb = eqState.minLevelMb,
-                        maxMb = eqState.maxLevelMb,
-                        enabled = eqState.enabled,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        glowColor = MaterialTheme.colorScheme.secondary,
-                        gridColor = MaterialTheme.colorScheme.outlineVariant,
+                // Multi-band EQ Rack sliders
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(132.dp),
-                    )
-                }
-            }
-        }
-
-        // Curated Presets shelf
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Sound Profiles",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                TextButton(
-                    onClick = { showSaveDialog = true },
-                    modifier = Modifier.testTag("eq_save_preset_btn"),
-                ) {
-                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Save Custom")
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(presets, key = { "preset_${it.id}" }) { preset ->
-                    val selected = activePresetName.equals(preset.name, ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .border(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                RoundedCornerShape(14.dp),
-                            )
-                            .combinedClickable(
-                                onClick = { onSelectPreset(preset) },
-                                onLongClick = { if (!preset.isBuiltIn) onDeleteCustomPreset(preset) },
-                            )
-                            .testTag("eq_preset_${preset.name.lowercase().replace(" ", "_")}"),
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(
-                                text = preset.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${eqState.bandCenterHz.size}-Band Console",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        presets.firstOrNull { it.name.equals("Flat", ignoreCase = true) }
+                                            ?.let(onSelectPreset)
+                                    },
+                                    modifier = Modifier.testTag("eq_reset_flat_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reset Flat")
+                                }
+                            }
+
+                            eqState.bandCenterHz.forEachIndexed { idx, hz ->
+                                val level = eqState.bandLevelsMb.getOrElse(idx) { 0 }
+                                EqBandRow(
+                                    freqLabel = FormatUtils.formatHz(hz),
+                                    levelMb = level,
+                                    minMb = eqState.minLevelMb,
+                                    maxMb = eqState.maxLevelMb,
+                                    enabled = eqState.enabled,
+                                    onValueChange = { onBandChange(idx, it) },
+                                    tag = "eq_band_$idx",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            EqRackTab.SPATIAL -> {
+                // Bass Boost, Virtualizer & Pre-Amp Gain
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Analog & Pre-Amp Stage",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                FormatBadge(
+                                    label = if (eqState.loudnessAttached) "LOUDNESS HW" else "SOFT LIMIT",
+                                    accent = if (eqState.loudnessAttached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                                    container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                )
+                            }
+
+                            EffectSliderRow(
+                                title = "Bass Boost",
+                                readout = "${eqState.bassBoost / 10}%",
+                                value = eqState.bassBoost.toFloat(),
+                                valueRange = 0f..1000f,
+                                enabled = eqState.enabled,
+                                onValueChange = { onBassBoostChange(it.toInt()) },
+                                tag = "eq_bass_boost_slider",
+                            )
+                            EffectSliderRow(
+                                title = "Stereo Virtualizer",
+                                readout = "${eqState.virtualizer / 10}%",
+                                value = eqState.virtualizer.toFloat(),
+                                valueRange = 0f..1000f,
+                                enabled = eqState.enabled,
+                                onValueChange = { onVirtualizerChange(it.toInt()) },
+                                tag = "eq_virtualizer_slider",
+                            )
+                            EffectSliderRow(
+                                title = "Pre-Amp / Loudness Gain",
+                                readout = "+${String.format(Locale.US, "%.1f", eqState.preampGainMb / 100f)} dB",
+                                value = eqState.preampGainMb.toFloat(),
+                                valueRange = 0f..1200f,
+                                enabled = eqState.enabled,
+                                onValueChange = { onPreampGainChange(it.toInt()) },
+                                tag = "eq_preamp_slider",
                             )
                             Text(
-                                text = if (preset.isBuiltIn) "Curated" else "Custom (hold to delete)",
-                                style = MonoTimeStyle,
+                                text = "Use modest pre-amp gain (+2 to +6 dB) for quiet masters to avoid clipping on high-sensitivity headphones.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
-            }
-        }
 
-        // Multi-band EQ Rack sliders
-        item {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                // Studio Reverb Presets
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
                     ) {
-                        Text(
-                            text = "${eqState.bandCenterHz.size}-Band Console",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        TextButton(
-                            onClick = {
-                                presets.firstOrNull { it.name.equals("Flat", ignoreCase = true) }
-                                    ?.let(onSelectPreset)
-                            },
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Reset Flat")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Studio Reverb Space",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                FormatBadge(
+                                    label = if (eqState.reverbAttached) "REVERB HW" else "ROOM SIM",
+                                    accent = if (eqState.reverbAttached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                                    container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ReverbPresetOption.entries.forEach { preset ->
+                                    val selected = eqState.reverbPreset == preset
+                                    FilterChip(
+                                        selected = selected,
+                                        enabled = eqState.enabled,
+                                        onClick = { onReverbPresetChange(preset) },
+                                        label = { Text(preset.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("eq_reverb_${preset.name.lowercase()}"),
+                                    )
+                                }
+                            }
                         }
                     }
+                }
 
-                    eqState.bandCenterHz.forEachIndexed { idx, hz ->
-                        val level = eqState.bandLevelsMb.getOrElse(idx) { 0 }
-                        EqBandRow(
-                            freqLabel = FormatUtils.formatHz(hz),
-                            levelMb = level,
-                            minMb = eqState.minLevelMb,
-                            maxMb = eqState.maxLevelMb,
-                            enabled = eqState.enabled,
-                            onValueChange = { onBandChange(idx, it) },
-                            tag = "eq_band_$idx",
-                        )
+                // L/R Stereo Balance
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val balanceLabel = when {
+                                abs(eqState.balance) < 0.04f -> "CENTER"
+                                eqState.balance < 0f -> "L ${(abs(eqState.balance) * 100).toInt()}%"
+                                else -> "R ${(eqState.balance * 100).toInt()}%"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "L / R Channel Balance",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = balanceLabel,
+                                    style = MonoTimeStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Slider(
+                                value = eqState.balance,
+                                onValueChange = onChannelBalanceChange,
+                                valueRange = -1f..1f,
+                                enabled = eqState.enabled,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("eq_balance_slider"),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Left", style = MonoTimeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { onChannelBalanceChange(0f) }) {
+                                    Text("Center")
+                                }
+                                Text("Right", style = MonoTimeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // Bass Boost & Spatial Virtualizer
-        item {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text(
-                        text = "Analog Enhancers",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    EffectSliderRow(
-                        title = "Bass Boost",
-                        percent = eqState.bassBoost / 10,
-                        value = eqState.bassBoost.toFloat(),
-                        enabled = eqState.enabled,
-                        onValueChange = { onBassBoostChange(it.toInt()) },
-                        tag = "eq_bass_boost_slider",
-                    )
-                    EffectSliderRow(
-                        title = "Stereo Virtualizer",
-                        percent = eqState.virtualizer / 10,
-                        value = eqState.virtualizer.toFloat(),
-                        enabled = eqState.enabled,
-                        onValueChange = { onVirtualizerChange(it.toInt()) },
-                        tag = "eq_virtualizer_slider",
-                    )
+            EqRackTab.SPEED -> {
+                // Playback Speed & Pitch
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Tempo & Pitch Engine",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                TextButton(
+                                    onClick = onResetAdvancedAudio,
+                                    modifier = Modifier.testTag("eq_reset_neutral_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reset Neutral")
+                                }
+                            }
+
+                            EffectSliderRow(
+                                title = "Playback Speed",
+                                readout = String.format(Locale.US, "%.2fx", playbackSpeed),
+                                value = playbackSpeed,
+                                valueRange = 0.50f..2.00f,
+                                enabled = true,
+                                onValueChange = { onSpeedAndPitchChange(it, playbackPitch) },
+                                tag = "eq_speed_slider",
+                            )
+                            EffectSliderRow(
+                                title = "Pitch Shift",
+                                readout = String.format(Locale.US, "%.2fx", playbackPitch),
+                                value = playbackPitch,
+                                valueRange = 0.75f..1.25f,
+                                enabled = true,
+                                onValueChange = { onSpeedAndPitchChange(playbackSpeed, it) },
+                                tag = "eq_pitch_slider",
+                            )
+
+                            Text(
+                                text = "Quick Presets",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val quickPresets = listOf(
+                                    Triple("0.8x Slowed", 0.80f, 0.88f),
+                                    Triple("1.0x Normal", 1.00f, 1.00f),
+                                    Triple("1.25x", 1.25f, 1.00f),
+                                    Triple("1.5x", 1.50f, 1.00f),
+                                    Triple("Nightcore", 1.28f, 1.18f),
+                                )
+                                quickPresets.forEach { (label, spd, pch) ->
+                                    val selected = abs(playbackSpeed - spd) < 0.03f && abs(playbackPitch - pch) < 0.03f
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSpeedAndPitchChange(spd, pch) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("eq_tempo_${label.lowercase().replace(" ", "_").replace(".", "_")}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sleep Timer Card
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = "Sleep Timer",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Text(
+                                    text = if (sleepTimerSecondsLeft > 0) {
+                                        val mins = sleepTimerSecondsLeft / 60
+                                        val secs = sleepTimerSecondsLeft % 60
+                                        String.format(Locale.US, "%02d:%02d LEFT", mins, secs)
+                                    } else {
+                                        "OFF"
+                                    },
+                                    style = MonoTimeStyle,
+                                    color = if (sleepTimerSecondsLeft > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Text(
+                                text = "Automatically pauses playback when the timer finishes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(0 to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
+                                    val selected = (mins == 0 && sleepTimerSecondsLeft == 0) ||
+                                        (mins > 0 && sleepTimerSecondsLeft in ((mins - 1) * 60 + 1)..(mins * 60))
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSleepTimerMinutesChange(mins) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("sleep_timer_${mins}m"),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -398,9 +831,7 @@ private fun FrequencyCurveCanvas(
         val padY = 18.dp.toPx()
         val usableW = w - padX * 2
         val usableH = h - padY * 2
-        val midY = padY + usableH / 2f
 
-        // Subtle horizontal dB grid lines
         listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
             val y = padY + usableH * frac
             drawLine(
@@ -504,8 +935,9 @@ private fun EqBandRow(
 @Composable
 private fun EffectSliderRow(
     title: String,
-    percent: Int,
+    readout: String,
     value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
     onValueChange: (Float) -> Unit,
     tag: String,
@@ -516,12 +948,12 @@ private fun EffectSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(text = title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(text = "$percent%", style = MonoTimeStyle, color = MaterialTheme.colorScheme.primary)
+            Text(text = readout, style = MonoTimeStyle, color = MaterialTheme.colorScheme.primary)
         }
         Slider(
-            value = value,
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
-            valueRange = 0f..1000f,
+            valueRange = valueRange,
             enabled = enabled,
             colors = SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,

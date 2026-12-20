@@ -33,6 +33,8 @@ data class ActivePlaybackState(
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeState = RepeatModeState.ALL,
     val isBuffering: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
     val errorMessage: String? = null,
 )
 
@@ -178,6 +180,20 @@ class PlaybackControllerManager(private val context: Context) {
         }
     }
 
+    fun pausePlayback() {
+        controller?.pause()
+    }
+
+    fun setPlaybackParameters(speed: Float, pitch: Float) {
+        val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+        val safePitch = pitch.coerceIn(0.75f, 1.25f)
+        controller?.playbackParameters = androidx.media3.common.PlaybackParameters(safeSpeed, safePitch)
+        _state.value = _state.value.copy(
+            playbackSpeed = safeSpeed,
+            playbackPitch = safePitch,
+        )
+    }
+
     fun seekTo(positionMs: Long) {
         val c = controller ?: return
         c.seekTo(positionMs.coerceAtLeast(0L))
@@ -237,6 +253,14 @@ class PlaybackControllerManager(private val context: Context) {
         val ids = _state.value.queueTrackIds.toMutableList()
         ids.add(insertIdx.coerceAtMost(ids.size), track.id)
         _state.value = _state.value.copy(queueTrackIds = ids)
+    }
+
+    fun appendQueue(tracks: List<TrackEntity>) {
+        val playable = tracks.filter { it.isPlayableOffline }
+        if (playable.isEmpty()) return
+        val c = controller ?: return
+        playable.forEach { t -> c.addMediaItem(buildMediaItem(t, preferVideo = false)) }
+        _state.value = _state.value.copy(queueTrackIds = _state.value.queueTrackIds + playable.map { it.id })
     }
 
     fun removeFromQueue(index: Int) {

@@ -2,10 +2,22 @@ package com.example.playback
 
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+enum class ReverbPresetOption(val code: Short, val label: String) {
+    NONE(PresetReverb.PRESET_NONE, "Off"),
+    SMALL_ROOM(PresetReverb.PRESET_SMALLROOM, "Small Room"),
+    MEDIUM_ROOM(PresetReverb.PRESET_MEDIUMROOM, "Studio"),
+    LARGE_ROOM(PresetReverb.PRESET_LARGEROOM, "Warm Room"),
+    MEDIUM_HALL(PresetReverb.PRESET_MEDIUMHALL, "Hall"),
+    LARGE_HALL(PresetReverb.PRESET_LARGEHALL, "Concert"),
+    PLATE(PresetReverb.PRESET_PLATE, "Plate"),
+}
 
 data class EqHardwareState(
     val isHardwareAttached: Boolean = false,
@@ -16,12 +28,19 @@ data class EqHardwareState(
     val bandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     val bassBoost: Int = 0,
     val virtualizer: Int = 0,
+    val preampGainMb: Int = 0, // 0 to +1200 mB (LoudnessEnhancer)
+    val reverbPreset: ReverbPresetOption = ReverbPresetOption.NONE,
+    val balance: Float = 0f, // -1.0 (Left) to +1.0 (Right)
+    val loudnessAttached: Boolean = false,
+    val reverbAttached: Boolean = false,
 )
 
 class AudioEffectsEngine {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var presetReverb: PresetReverb? = null
     private var attachedSessionId: Int = 0
 
     private val _state = MutableStateFlow(EqHardwareState())
@@ -35,6 +54,8 @@ class AudioEffectsEngine {
 
         val current = _state.value
         var attached = false
+        var loudnessOk = false
+        var reverbOk = false
         var freqs = current.bandCenterHz
         var minMb = current.minLevelMb
         var maxMb = current.maxLevelMb
@@ -57,14 +78,29 @@ class AudioEffectsEngine {
 
         runCatching {
             val bb = BassBoost(0, audioSessionId)
-            bb.enabled = current.enabled
+            bb.enabled = current.enabled && current.bassBoost > 0
             bassBoost = bb
         }
 
         runCatching {
             val virt = Virtualizer(0, audioSessionId)
-            virt.enabled = current.enabled
+            virt.enabled = current.enabled && current.virtualizer > 0
             virtualizer = virt
+        }
+
+        runCatching {
+            val le = LoudnessEnhancer(audioSessionId)
+            le.enabled = current.enabled && current.preampGainMb > 0
+            loudnessEnhancer = le
+            loudnessOk = true
+        }
+
+        runCatching {
+            val rev = PresetReverb(0, audioSessionId)
+            rev.preset = current.reverbPreset.code
+            rev.enabled = current.enabled && current.reverbPreset != ReverbPresetOption.NONE
+            presetReverb = rev
+            reverbOk = true
         }
 
         val normalizedBands = if (current.bandLevelsMb.size == freqs.size) {
@@ -77,6 +113,8 @@ class AudioEffectsEngine {
 
         _state.value = current.copy(
             isHardwareAttached = attached,
+            loudnessAttached = loudnessOk,
+            reverbAttached = reverbOk,
             bandCenterHz = freqs,
             minLevelMb = minMb,
             maxLevelMb = maxMb,
@@ -109,6 +147,9 @@ class AudioEffectsEngine {
         bandLevelsMb: List<Int>,
         bassStrength: Int,
         virtualizerStrength: Int,
+        preampGainMb: Int = _state.value.preampGainMb,
+        reverbPreset: ReverbPresetOption = _state.value.reverbPreset,
+        balance: Float = _state.value.balance,
     ) {
         val current = _state.value
         val count = current.bandCenterHz.size
@@ -120,6 +161,9 @@ class AudioEffectsEngine {
             bandLevelsMb = mapped,
             bassBoost = bassStrength.coerceIn(0, 1000),
             virtualizer = virtualizerStrength.coerceIn(0, 1000),
+            preampGainMb = preampGainMb.coerceIn(0, 1200),
+            reverbPreset = reverbPreset,
+            balance = balance.coerceIn(-1f, 1f),
         )
         applyToHardware()
     }
@@ -129,7 +173,10 @@ class AudioEffectsEngine {
         val clamped = strength.coerceIn(0, 1000)
         _state.value = _state.value.copy(bassBoost = clamped)
         runCatching {
-            bassBoost?.takeIf { it.strengthSupported }?.setStrength(clamped.toShort())
+            bassBoost?.let { bb ->
+                bb.enabled = _state.value.enabled && clamped > 0
+                if (bb.strengthSupported) bb.setStrength(clamped.toShort())
+            }
         }
     }
 
@@ -138,8 +185,39 @@ class AudioEffectsEngine {
         val clamped = strength.coerceIn(0, 1000)
         _state.value = _state.value.copy(virtualizer = clamped)
         runCatching {
-            virtualizer?.takeIf { it.strengthSupported }?.setStrength(clamped.toShort())
+            virtualizer?.let { virt ->
+                virt.enabled = _state.value.enabled && clamped > 0
+                if (virt.strengthSupported) virt.setStrength(clamped.toShort())
+            }
         }
+    }
+
+    @Synchronized
+    fun setPreampGain(gainMb: Int) {
+        val clamped = gainMb.coerceIn(0, 1200)
+        _state.value = _state.value.copy(preampGainMb = clamped)
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.enabled = _state.value.enabled && clamped > 0
+                le.setTargetGain(clamped)
+            }
+        }
+    }
+
+    @Synchronized
+    fun setReverbPreset(preset: ReverbPresetOption) {
+        _state.value = _state.value.copy(reverbPreset = preset)
+        runCatching {
+            presetReverb?.let { rev ->
+                rev.preset = preset.code
+                rev.enabled = _state.value.enabled && preset != ReverbPresetOption.NONE
+            }
+        }
+    }
+
+    @Synchronized
+    fun setBalance(balance: Float) {
+        _state.value = _state.value.copy(balance = balance.coerceIn(-1f, 1f))
     }
 
     private fun applyToHardware() {
@@ -166,6 +244,18 @@ class AudioEffectsEngine {
                 if (virt.strengthSupported) virt.setStrength(s.virtualizer.toShort())
             }
         }
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.enabled = s.enabled && s.preampGainMb > 0
+                le.setTargetGain(s.preampGainMb)
+            }
+        }
+        runCatching {
+            presetReverb?.let { rev ->
+                rev.preset = s.reverbPreset.code
+                rev.enabled = s.enabled && s.reverbPreset != ReverbPresetOption.NONE
+            }
+        }
     }
 
     @Synchronized
@@ -173,9 +263,13 @@ class AudioEffectsEngine {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        runCatching { presetReverb?.release() }
         equalizer = null
         bassBoost = null
         virtualizer = null
+        loudnessEnhancer = null
+        presetReverb = null
         attachedSessionId = 0
     }
 }

@@ -69,6 +69,25 @@ class MediaDownloadManager(
         }
     }
 
+    fun enqueueBatchDownload(
+        items: List<ParsedMediaLink>,
+        preferredFormat: String,
+        onProgressBatch: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
+        if (items.isEmpty()) return
+        var finished = 0
+        val total = items.size
+        items.forEach { item ->
+            val fmt = item.detectedFormat.takeIf {
+                it.lowercase() in listOf("mp3", "m4a", "wav", "ogg", "flac", "mp4")
+            } ?: preferredFormat
+            enqueueDownload(item, fmt) {
+                finished++
+                onProgressBatch(finished, total)
+            }
+        }
+    }
+
     fun cancelDownload(taskId: Long) {
         activeJobs[taskId]?.cancel()
         scope.launch {

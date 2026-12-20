@@ -23,11 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -84,9 +86,6 @@ fun HomeScreen(
     val featured = remember(allTracks) {
         allTracks.firstOrNull { it.hasVideo } ?: allTracks.firstOrNull()
     }
-    val localPhoneCount = remember(allTracks) {
-        allTracks.count { it.sourceEnum == com.example.data.model.TrackSourceType.LOCAL_IMPORT }
-    }
     val filteredTracks = remember(allTracks, selectedMood) {
         if (selectedMood == "All") allTracks
         else allTracks.filter { it.moodTag.equals(selectedMood, ignoreCase = true) }
@@ -127,8 +126,27 @@ fun HomeScreen(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    IconButton(
+                        enabled = !isScanningDevice,
+                        onClick = onScanDeviceClick,
+                        modifier = Modifier.testTag("home_scan_device_btn"),
+                    ) {
+                        if (isScanningDevice) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = if (hasAudioPermission) "Rescan phone music" else "Scan phone for music",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onImportClick,
                         modifier = Modifier.testTag("home_import_btn"),
@@ -156,57 +174,6 @@ fun HomeScreen(
         // Live audio output chip
         item {
             AudioOutputBadge(status = audioOutput)
-        }
-
-        // Quick Local Music scan banner when phone songs haven't been loaded yet
-        if (!hasAudioPermission || localPhoneCount == 0) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                            RoundedCornerShape(18.dp),
-                        )
-                        .clickable(enabled = !isScanningDevice, onClick = onScanDeviceClick)
-                        .testTag("home_scan_device_card"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (hasAudioPermission) "Scan Phone Storage for Music" else "Detect All Songs on Your Phone",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (isScanningDevice) {
-                                    "Scanning your device audio library…"
-                                } else {
-                                    "Auto-add MP3, FLAC, WAV & M4A tracks to Local Music"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Button(
-                            onClick = onScanDeviceClick,
-                            enabled = !isScanningDevice,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("home_scan_device_btn"),
-                        ) {
-                            Text(if (isScanningDevice) "Scanning…" else "Scan")
-                        }
-                    }
-                }
-            }
         }
 
         // Hero Featured Card

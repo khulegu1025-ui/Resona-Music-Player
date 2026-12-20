@@ -28,11 +28,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
-    ALL("All"),
     LOCAL("Local Music"),
+    ALL("All Songs"),
+    PLAYLISTS("Playlists"),
     FAVORITES("Favorites"),
     VIDEO("Videos"),
-    PLAYLISTS("Playlists"),
+}
+
+enum class LibrarySortOrder(val label: String) {
+    RECENT("Recently Added"),
+    TITLE("Title A–Z"),
+    ARTIST("Artist A–Z"),
+    DURATION("Duration"),
 }
 
 sealed interface LinkParseUiState {
@@ -110,6 +117,10 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _lastScanSummary = MutableStateFlow<String?>(null)
     val lastScanSummary: StateFlow<String?> = _lastScanSummary.asStateFlow()
+
+    private val _sleepTimerSecondsLeft = MutableStateFlow(0)
+    val sleepTimerSecondsLeft: StateFlow<Int> = _sleepTimerSecondsLeft.asStateFlow()
+    private var sleepTimerJob: kotlinx.coroutines.Job? = null
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -440,23 +451,83 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun downloadDirectMedia(parsed: ParsedMediaLink, requestedFormat: String) {
         if (!parsed.isDirectDownloadable) {
-            _snackbarEvents.tryEmit("Platform streams cannot be downloaded directly. Save as a card instead.")
+            _snackbarEvents.tryEmit("Platform DRM streams cannot be downloaded directly. Save as a card or use an M3U/RSS/direct URL list.")
             return
         }
-        downloader.enqueueDownload(parsed, requestedFormat) { result ->
-            result.onSuccess { track ->
-                _snackbarEvents.tryEmit("Downloaded \"${track.title}\" (${track.formatBadge}) offline")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit("Download failed: ${err.localizedMessage ?: "Network error"}")
+        if (parsed.batchItems.isNotEmpty()) {
+            downloader.enqueueBatchDownload(parsed.batchItems, requestedFormat) { done, total ->
+                if (done == total) {
+                    _snackbarEvents.tryEmit("Batch complete: downloaded $total item(s) to Local Music")
+                }
             }
+            _snackbarEvents.tryEmit("Queued all ${parsed.batchItems.size} songs for offline download")
+        } else {
+            downloader.enqueueDownload(parsed, requestedFormat) { result ->
+                result.onSuccess { track ->
+                    _snackbarEvents.tryEmit("Downloaded \"${track.title}\" (${track.formatBadge}) offline")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit("Download failed: ${err.localizedMessage ?: "Network error"}")
+                }
+            }
+            _snackbarEvents.tryEmit("Started ${requestedFormat.uppercase()} download: ${parsed.title}")
         }
-        _snackbarEvents.tryEmit("Started ${requestedFormat.uppercase()} download: ${parsed.title}")
     }
 
     fun cancelDownload(taskId: Long) = downloader.cancelDownload(taskId)
     fun removeDownloadTask(taskId: Long) = downloader.removeTask(taskId)
 
-    // Equalizer controls
+    // Multi-select batch actions for Library
+    fun playSelectedTracks(tracks: List<TrackEntity>) {
+        playAll(tracks, shuffle = false)
+    }
+
+    fun queueSelectedTracks(tracks: List<TrackEntity>) {
+        val playable = tracks.filter { it.isPlayableOffline }
+        if (playable.isEmpty()) {
+            _snackbarEvents.tryEmit("None of the selected items are playable offline.")
+            return
+        }
+        if (playbackState.value.currentTrackId == null) {
+            playback.playQueue(playable, 0, autoPlay = true)
+        } else {
+            playback.appendQueue(playable)
+        }
+        _snackbarEvents.tryEmit("Added ${playable.size} song(s) to queue")
+    }
+
+    fun addSelectedToPlaylist(playlistId: Long, playlistName: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { musicRepo.addTrackToPlaylist(playlistId, it.id) }
+            _snackbarEvents.tryEmit("Added ${tracks.size} song(s) to $playlistName")
+        }
+    }
+
+    fun favoriteSelectedTracks(tracks: List<TrackEntity>, markFavorite: Boolean = true) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { track ->
+                if (track.isFavorite != markFavorite) musicRepo.toggleFavorite(track)
+            }
+            _snackbarEvents.tryEmit(
+                if (markFavorite) "Favorited ${tracks.size} song(s)" else "Removed ${tracks.size} from favorites"
+            )
+        }
+    }
+
+    fun deleteSelectedTracks(tracks: List<TrackEntity>) {
+        val removable = tracks.filter { it.sourceEnum != TrackSourceType.BUNDLED }
+        if (removable.isEmpty()) {
+            _snackbarEvents.tryEmit("Built-in studio tracks cannot be deleted.")
+            return
+        }
+        viewModelScope.launch {
+            removable.forEach { musicRepo.deleteTrack(it) }
+            _snackbarEvents.tryEmit("Removed ${removable.size} song(s) from library")
+        }
+    }
+
+    // Equalizer & Advanced DSP controls
     fun setEqEnabled(enabled: Boolean) {
         eqEngine.setEnabled(enabled)
         viewModelScope.launch { prefsRepo.setEqEnabled(enabled) }
@@ -483,6 +554,62 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
         val current = eqEngine.state.value
         viewModelScope.launch {
             prefsRepo.saveEqState("Custom", current.bandLevelsMb, current.bassBoost, current.virtualizer)
+        }
+    }
+
+    fun setPreampGain(gainMb: Int) {
+        eqEngine.setPreampGain(gainMb)
+        viewModelScope.launch { prefsRepo.setPreampGain(gainMb) }
+    }
+
+    fun setReverbPreset(preset: com.example.playback.ReverbPresetOption) {
+        eqEngine.setReverbPreset(preset)
+        viewModelScope.launch { prefsRepo.setReverbPreset(preset) }
+    }
+
+    fun setChannelBalance(balance: Float) {
+        eqEngine.setBalance(balance)
+        viewModelScope.launch { prefsRepo.setChannelBalance(balance) }
+    }
+
+    fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float) {
+        playback.setPlaybackParameters(speed, pitch)
+        viewModelScope.launch { prefsRepo.setPlaybackSpeedAndPitch(speed, pitch) }
+    }
+
+    fun resetAdvancedAudio() {
+        eqEngine.setPreampGain(0)
+        eqEngine.setReverbPreset(com.example.playback.ReverbPresetOption.NONE)
+        eqEngine.setBalance(0f)
+        playback.setPlaybackParameters(1.0f, 1.0f)
+        viewModelScope.launch {
+            prefsRepo.setPreampGain(0)
+            prefsRepo.setReverbPreset(com.example.playback.ReverbPresetOption.NONE)
+            prefsRepo.setChannelBalance(0f)
+            prefsRepo.setPlaybackSpeedAndPitch(1.0f, 1.0f)
+        }
+        _snackbarEvents.tryEmit("Reset spatial, preamp & speed to studio neutral")
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _sleepTimerSecondsLeft.value = 0
+            _snackbarEvents.tryEmit("Sleep timer turned off")
+            return
+        }
+        val totalSec = minutes * 60
+        _sleepTimerSecondsLeft.value = totalSec
+        _snackbarEvents.tryEmit("Sleep timer set for $minutes min")
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                kotlinx.coroutines.delay(1_000L)
+                remaining--
+                _sleepTimerSecondsLeft.value = remaining
+            }
+            playback.pausePlayback()
+            _snackbarEvents.tryEmit("Sleep timer ended — playback paused")
         }
     }
 
