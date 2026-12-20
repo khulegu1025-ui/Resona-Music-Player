@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="resona_obsidian">#FF0E0D0C</color>
+    <color name="resona_surface">#FF181614</color>
+    <color name="resona_amber">#FFF5A623</color>
+    <color name="resona_gold">#FFFFD080</color>
+    <color name="resona_ink">#FFF5F1EB</color>
+    <color name="resona_muted">#FFABA296</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

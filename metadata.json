@@ -1,0 +1,6 @@
+{
+  "name": "Resona",
+  "description": "Offline-first audiophile Android music player with multi-band equalizer, synced lyrics, Bluetooth-aware playback, compliant link parsing, and a Glance home screen widget.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

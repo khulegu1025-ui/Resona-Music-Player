@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Resona</string>
+    <string name="widget_description">Control Resona playback and view the active track from your home screen.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_equalizer">Equalizer</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_next">Next track</string>
+    <string name="cd_previous">Previous track</string>
+    <string name="cd_album_art">Album cover artwork</string>
+    <string name="cd_favorite">Toggle favorite</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_queue">Open playback queue</string>
+    <string name="cd_shuffle">Toggle shuffle</string>
+    <string name="cd_repeat">Cycle repeat mode</string>
+    <string name="cd_video_mode">Toggle music video playback</string>
+    <string name="cd_lyrics">Toggle synced lyrics</string>
+    <string name="cd_import_media">Import local audio or video</string>
+    <string name="cd_more_options">Track options</string>
+    <string name="cd_close">Close</string>
+</resources>
