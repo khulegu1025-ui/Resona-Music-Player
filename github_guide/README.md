@@ -67,6 +67,4 @@ ResonaMainViewModel
 - `POST_NOTIFICATIONS`: Requested at runtime on Android 13+ for playback controls.
 - **No broad storage permissions** (`READ_EXTERNAL_STORAGE` / `READ_MEDIA_*`). All imports use Android's zero-permission SAF & Photo Picker.
 
-## Pushing to GitHub
 
-See [PUSH_TO_GITHUB.md](./PUSH_TO_GITHUB.md) in this folder for step-by-step instructions.
