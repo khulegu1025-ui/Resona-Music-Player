@@ -28,7 +28,8 @@ data class EqHardwareState(
     val bandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     val bassBoost: Int = 0,
     val virtualizer: Int = 0,
-    val preampGainMb: Int = 0, // 0 to +1200 mB (LoudnessEnhancer)
+    val preampGainMb: Int = 0, // 0 to +1200 mB (LoudnessEnhancer manual)
+    val normalizationGainMb: Int = 0, // 0 to +900 mB (auto loudness normalization)
     val reverbPreset: ReverbPresetOption = ReverbPresetOption.NONE,
     val balance: Float = 0f, // -1.0 (Left) to +1.0 (Right)
     val loudnessAttached: Boolean = false,
@@ -90,7 +91,9 @@ class AudioEffectsEngine {
 
         runCatching {
             val le = LoudnessEnhancer(audioSessionId)
-            le.enabled = current.enabled && current.preampGainMb > 0
+            val totalGain = effectiveLoudnessGainMb(current.enabled, current.preampGainMb, current.normalizationGainMb)
+            le.enabled = totalGain > 0
+            le.setTargetGain(totalGain)
             loudnessEnhancer = le
             loudnessOk = true
         }
@@ -195,11 +198,30 @@ class AudioEffectsEngine {
     @Synchronized
     fun setPreampGain(gainMb: Int) {
         val clamped = gainMb.coerceIn(0, 1200)
-        _state.value = _state.value.copy(preampGainMb = clamped)
+        val next = _state.value.copy(preampGainMb = clamped)
+        _state.value = next
+        applyLoudness(next)
+    }
+
+    @Synchronized
+    fun setNormalizationGain(gainMb: Int) {
+        val clamped = gainMb.coerceIn(0, 900)
+        val next = _state.value.copy(normalizationGainMb = clamped)
+        _state.value = next
+        applyLoudness(next)
+    }
+
+    private fun effectiveLoudnessGainMb(eqEnabled: Boolean, preampMb: Int, normMb: Int): Int {
+        val activePreamp = if (eqEnabled) preampMb else 0
+        return (activePreamp + normMb).coerceIn(0, 1200)
+    }
+
+    private fun applyLoudness(s: EqHardwareState) {
         runCatching {
             loudnessEnhancer?.let { le ->
-                le.enabled = _state.value.enabled && clamped > 0
-                le.setTargetGain(clamped)
+                val totalGain = effectiveLoudnessGainMb(s.enabled, s.preampGainMb, s.normalizationGainMb)
+                le.enabled = totalGain > 0
+                le.setTargetGain(totalGain)
             }
         }
     }
@@ -244,12 +266,7 @@ class AudioEffectsEngine {
                 if (virt.strengthSupported) virt.setStrength(s.virtualizer.toShort())
             }
         }
-        runCatching {
-            loudnessEnhancer?.let { le ->
-                le.enabled = s.enabled && s.preampGainMb > 0
-                le.setTargetGain(s.preampGainMb)
-            }
-        }
+        applyLoudness(s)
         runCatching {
             presetReverb?.let { rev ->
                 rev.preset = s.reverbPreset.code

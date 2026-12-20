@@ -186,6 +186,15 @@ fun EqualizerScreen(
                         )
                     }
                 }
+                if (eqState.normalizationGainMb > 0) {
+                    item {
+                        FormatBadge(
+                            label = "AUTO +${String.format(Locale.US, "%.1f", eqState.normalizationGainMb / 100f)} dB",
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                        )
+                    }
+                }
                 if (eqState.reverbPreset != ReverbPresetOption.NONE) {
                     item {
                         FormatBadge(

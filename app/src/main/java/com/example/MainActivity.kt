@@ -150,6 +150,7 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
     val preferLossless by viewModel.preferLossless.collectAsStateWithLifecycle()
     val autoFetchLyrics by viewModel.autoFetchLyricsOnDownload.collectAsStateWithLifecycle()
     val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsStateWithLifecycle()
+    val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(ResonaDestination.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -305,6 +306,10 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                             onThemeModeChange = viewModel::setThemeMode,
                             onBluetoothAutoPauseChange = viewModel::setBluetoothAutoPause,
                             onBluetoothAutoResumeChange = viewModel::setBluetoothAutoResume,
+                            onSmoothTransitionsChange = viewModel::setSmoothTransitionsEnabled,
+                            onTransitionDurationChange = viewModel::setTransitionDurationMs,
+                            onSkipSilenceChange = viewModel::setSkipSilenceEnabled,
+                            onAutoNormalizeVolumeChange = viewModel::setAutoNormalizeVolume,
                             bottomPadding = contentBottomPadding,
                         )
                     } else {
@@ -361,6 +366,7 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 linkParseState = linkParseState,
                                 openMusicState = openMusicState,
                                 openAlbumDetailState = openAlbumDetailState,
+                                lyricsSearchState = lyricsSearchState,
                                 preferLossless = preferLossless,
                                 autoFetchLyrics = autoFetchLyrics,
                                 currentTrackId = currentTrack?.id,
@@ -371,6 +377,9 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 onSearchOpenMusic = viewModel::searchOpenMusic,
                                 onSelectOpenAlbum = { viewModel.selectOpenAlbum(it) },
                                 onCloseOpenAlbum = viewModel::closeOpenAlbum,
+                                onSearchLyrics = viewModel::searchLyricsOnline,
+                                onClearLyricsSearch = viewModel::clearLyricsSearch,
+                                onApplyLyricsToTrack = viewModel::applyLyricsToTrack,
                                 onPreferLosslessChange = viewModel::setPreferLossless,
                                 onAutoFetchLyricsChange = viewModel::setAutoFetchLyricsOnDownload,
                                 onDownloadSingleOpenTrack = viewModel::downloadSingleOpenTrack,

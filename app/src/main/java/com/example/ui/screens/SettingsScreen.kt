@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
@@ -50,6 +51,10 @@ fun SettingsScreen(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onBluetoothAutoPauseChange: (Boolean) -> Unit,
     onBluetoothAutoResumeChange: (Boolean) -> Unit,
+    onSmoothTransitionsChange: (Boolean) -> Unit,
+    onTransitionDurationChange: (Int) -> Unit,
+    onSkipSilenceChange: (Boolean) -> Unit,
+    onAutoNormalizeVolumeChange: (Boolean) -> Unit,
     bottomPadding: PaddingValues,
 ) {
     BackHandler(onBack = onBack)
@@ -105,6 +110,54 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Playback & Smart Audio transitions
+        item {
+            SettingsCard(title = "Playback & Smart Audio", icon = Icons.Rounded.AutoAwesome) {
+                SettingsToggleRow(
+                    title = "Smooth song transitions",
+                    subtitle = "Softly fade out the ending track and fade in the next song.",
+                    checked = prefs.smoothTransitionsEnabled,
+                    onCheckedChange = onSmoothTransitionsChange,
+                    tag = "smooth_transitions_switch",
+                )
+                if (prefs.smoothTransitionsEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Transition length",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1000 to "1s", 2000 to "2s", 3000 to "3s", 4000 to "4s").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = prefs.transitionDurationMs == ms,
+                                onClick = { onTransitionDurationChange(ms) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("transition_duration_$label"),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "Cut silent sections",
+                    subtitle = "Skips quiet gaps and trims trailing dead air before jumping to the next song.",
+                    checked = prefs.skipSilenceEnabled,
+                    onCheckedChange = onSkipSilenceChange,
+                    tag = "skip_silence_switch",
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "Auto volume normalization",
+                    subtitle = "Analyzes track loudness and boosts quiet songs smoothly up to a normal level without clipping.",
+                    checked = prefs.autoNormalizeVolume,
+                    onCheckedChange = onAutoNormalizeVolumeChange,
+                    tag = "auto_normalize_switch",
+                )
             }
         }
 

@@ -18,8 +18,10 @@ import com.example.data.local.WidgetSnapshot
 import com.example.widget.WidgetStateUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -30,6 +32,19 @@ class ResonaPlaybackService : MediaSessionService() {
 
     private lateinit var btMonitor: BluetoothAudioMonitor
     private var pausedByBluetoothDisconnect = false
+
+    private var prefsJob: Job? = null
+    private var smartAudioJob: Job? = null
+    private var analyzeJob: Job? = null
+    private var fadeInJob: Job? = null
+
+    @Volatile private var smoothTransitionsEnabled = true
+    @Volatile private var transitionDurationMs = 2000
+    @Volatile private var skipSilenceEnabled = true
+    @Volatile private var autoNormalizeVolume = true
+    @Volatile private var currentTrackTailSilenceMs = 0L
+    @Volatile private var currentTrackUri = ""
+    @Volatile private var earlyTransitionTriggeredForUri = ""
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -59,9 +74,33 @@ class ResonaPlaybackService : MediaSessionService() {
 
         activePlayer = exoPlayer
 
-        // Attach hardware AudioFX Equalizer / BassBoost / Virtualizer to active audio session
+        // Attach hardware AudioFX Equalizer / BassBoost / Virtualizer / LoudnessEnhancer / Reverb
         if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             app.audioEffectsEngine.attachToSession(exoPlayer.audioSessionId)
+        }
+
+        // React to user preference changes in real time (skip silence, transitions, loudness norm)
+        prefsJob = serviceScope.launch {
+            app.preferencesRepository.userPreferences.collect { prefs ->
+                smoothTransitionsEnabled = prefs.smoothTransitionsEnabled
+                transitionDurationMs = prefs.transitionDurationMs
+                skipSilenceEnabled = prefs.skipSilenceEnabled
+                val prevNorm = autoNormalizeVolume
+                autoNormalizeVolume = prefs.autoNormalizeVolume
+
+                exoPlayer.skipSilenceEnabled = prefs.skipSilenceEnabled
+
+                if (!prefs.smoothTransitionsEnabled) {
+                    fadeInJob?.cancel()
+                    exoPlayer.volume = 1.0f
+                }
+
+                if (!prefs.autoNormalizeVolume) {
+                    app.audioEffectsEngine.setNormalizationGain(0)
+                } else if (!prevNorm && currentTrackUri.isNotBlank()) {
+                    analyzeActiveTrack(exoPlayer, currentTrackUri)
+                }
+            }
         }
 
         exoPlayer.addListener(object : Player.Listener {
@@ -72,12 +111,43 @@ class ResonaPlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) pausedByBluetoothDisconnect = false
+                if (isPlaying) {
+                    pausedByBluetoothDisconnect = false
+                    startSmartTransitionMonitor(exoPlayer)
+                } else {
+                    stopSmartTransitionMonitor()
+                    fadeInJob?.cancel()
+                    exoPlayer.volume = 1.0f
+                }
                 syncWidgetFromPlayer(exoPlayer)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val nextUri = mediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                currentTrackUri = nextUri
+                currentTrackTailSilenceMs = 0L
+                earlyTransitionTriggeredForUri = ""
+                analyzeActiveTrack(exoPlayer, nextUri)
+
+                if (smoothTransitionsEnabled && exoPlayer.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    triggerFadeIn(exoPlayer)
+                } else {
+                    fadeInJob?.cancel()
+                    exoPlayer.volume = 1.0f
+                }
                 syncWidgetFromPlayer(exoPlayer)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    fadeInJob?.cancel()
+                    exoPlayer.volume = 1.0f
+                    earlyTransitionTriggeredForUri = ""
+                }
             }
         })
 
@@ -120,6 +190,92 @@ class ResonaPlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun analyzeActiveTrack(player: ExoPlayer, uriString: String) {
+        val app = application as ResonaApplication
+        analyzeJob?.cancel()
+        if (uriString.isBlank()) {
+            app.audioEffectsEngine.setNormalizationGain(0)
+            return
+        }
+        analyzeJob = serviceScope.launch {
+            val profile = AudioLoudnessAnalyzer.analyze(applicationContext, uriString)
+            if (currentTrackUri != uriString) return@launch
+            if (profile != null) {
+                currentTrackTailSilenceMs = profile.trailingSilenceMs
+                if (autoNormalizeVolume) {
+                    app.audioEffectsEngine.setNormalizationGain(profile.recommendedBoostMb)
+                } else {
+                    app.audioEffectsEngine.setNormalizationGain(0)
+                }
+            } else {
+                currentTrackTailSilenceMs = 0L
+                app.audioEffectsEngine.setNormalizationGain(0)
+            }
+        }
+    }
+
+    private fun triggerFadeIn(player: ExoPlayer) {
+        fadeInJob?.cancel()
+        val fadeMs = (transitionDurationMs / 2).coerceIn(350, 1200)
+        val steps = 14
+        fadeInJob = serviceScope.launch {
+            player.volume = 0.2f
+            for (i in 1..steps) {
+                delay((fadeMs / steps).toLong())
+                if (!player.isPlaying) {
+                    player.volume = 1.0f
+                    return@launch
+                }
+                val frac = i.toFloat() / steps.toFloat()
+                player.volume = (0.2f + 0.8f * frac).coerceIn(0f, 1f)
+            }
+            player.volume = 1.0f
+        }
+    }
+
+    private fun startSmartTransitionMonitor(player: ExoPlayer) {
+        smartAudioJob?.cancel()
+        smartAudioJob = serviceScope.launch {
+            while (true) {
+                if (!player.isPlaying) break
+                val duration = player.duration
+                val pos = player.currentPosition
+                val canAdvance = player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ALL
+
+                if (duration > 5_000L && canAdvance && player.repeatMode != Player.REPEAT_MODE_ONE) {
+                    val tailCut = if (skipSilenceEnabled) currentTrackTailSilenceMs else 0L
+                    val effectiveEndMs = (duration - tailCut).coerceAtLeast(3_000L)
+                    val remainingMs = effectiveEndMs - pos
+
+                    // Cut trailing dead silence and switch seamlessly to next track
+                    if (skipSilenceEnabled && tailCut >= 1_200L && remainingMs <= 180L && earlyTransitionTriggeredForUri != currentTrackUri) {
+                        earlyTransitionTriggeredForUri = currentTrackUri
+                        if (player.hasNextMediaItem()) {
+                            player.seekToNextMediaItem()
+                        } else {
+                            player.seekTo(0, 0L)
+                        }
+                        player.play()
+                    } else if (smoothTransitionsEnabled && fadeInJob?.isActive != true) {
+                        val fadeWindow = transitionDurationMs.toLong().coerceIn(600L, 4_500L)
+                        if (remainingMs in 0L..fadeWindow) {
+                            val norm = (remainingMs.toFloat() / fadeWindow.toFloat()).coerceIn(0f, 1f)
+                            player.volume = (0.16f + 0.84f * norm).coerceIn(0.16f, 1f)
+                        } else if (pos > 1_500L && player.volume < 0.99f) {
+                            player.volume = 1.0f
+                        }
+                    }
+                }
+                delay(120L)
+            }
+        }
+    }
+
+    private fun stopSmartTransitionMonitor() {
+        smartAudioJob?.cancel()
+        smartAudioJob = null
+    }
+
     private fun syncWidgetFromPlayer(player: ExoPlayer) {
         val app = application as ResonaApplication
         val item = player.currentMediaItem
@@ -160,6 +316,10 @@ class ResonaPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        stopSmartTransitionMonitor()
+        prefsJob?.cancel()
+        analyzeJob?.cancel()
+        fadeInJob?.cancel()
         btMonitor.stop()
         mediaSession?.run {
             player.release()

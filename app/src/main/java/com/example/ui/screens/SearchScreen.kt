@@ -67,6 +67,7 @@ import com.example.data.model.DownloadStatus
 import com.example.data.model.DownloadTaskEntity
 import com.example.data.model.FormatUtils
 import com.example.data.model.TrackEntity
+import com.example.data.network.LyricsLookupResult
 import com.example.data.network.OpenAudioAlbumResult
 import com.example.data.network.OpenAudioTrack
 import com.example.data.network.ParsedMediaLink
@@ -77,12 +78,14 @@ import com.example.ui.components.TrackCoverArt
 import com.example.ui.components.TrackListRow
 import com.example.ui.theme.MonoTimeStyle
 import com.example.ui.viewmodel.LinkParseUiState
+import com.example.ui.viewmodel.LyricsSearchUiState
 import com.example.ui.viewmodel.OpenAlbumDetailUiState
 import com.example.ui.viewmodel.OpenMusicUiState
 
 private enum class SearchModeTab(val label: String, val icon: ImageVector) {
-    OPEN_AUDIO("Open Audio", Icons.Rounded.Public),
-    LINK_PARSER("Link Parser", Icons.Rounded.Link),
+    OPEN_AUDIO("Open", Icons.Rounded.Public),
+    LYRICS("Lyrics", Icons.Rounded.Lyrics),
+    LINK_PARSER("Links", Icons.Rounded.Link),
     LIBRARY("Library", Icons.Rounded.Search),
 }
 
@@ -97,6 +100,7 @@ fun SearchScreen(
     linkParseState: LinkParseUiState,
     openMusicState: OpenMusicUiState,
     openAlbumDetailState: OpenAlbumDetailUiState,
+    lyricsSearchState: LyricsSearchUiState,
     preferLossless: Boolean,
     autoFetchLyrics: Boolean,
     currentTrackId: Long?,
@@ -107,6 +111,9 @@ fun SearchScreen(
     onSearchOpenMusic: (String) -> Unit,
     onSelectOpenAlbum: (OpenAudioAlbumResult) -> Unit,
     onCloseOpenAlbum: () -> Unit,
+    onSearchLyrics: (String) -> Unit,
+    onClearLyricsSearch: () -> Unit,
+    onApplyLyricsToTrack: (TrackEntity, LyricsLookupResult) -> Unit,
     onPreferLosslessChange: (Boolean) -> Unit,
     onAutoFetchLyricsChange: (Boolean) -> Unit,
     onDownloadSingleOpenTrack: (OpenAudioTrack) -> Unit,
@@ -123,6 +130,8 @@ fun SearchScreen(
     val context = LocalContext.current
     var activeTab by rememberSaveable { mutableStateOf(SearchModeTab.OPEN_AUDIO) }
     var openQuery by rememberSaveable { mutableStateOf("") }
+    var lyricsQuery by rememberSaveable { mutableStateOf("") }
+    var pendingLyricsToAttach by remember { mutableStateOf<LyricsLookupResult?>(null) }
     var linkInput by rememberSaveable { mutableStateOf("") }
     var selectedFormat by rememberSaveable { mutableStateOf("MP3") }
 
@@ -589,6 +598,145 @@ fun SearchScreen(
                 }
             }
 
+            SearchModeTab.LYRICS -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lyrics,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Search & Attach Lyrics",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Find timed .lrc lyrics on LRCLIB and add to any song",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
+                                value = lyricsQuery,
+                                onValueChange = { lyricsQuery = it },
+                                placeholder = { Text("Song title, artist, or lyric phrase…") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (lyricsQuery.isNotEmpty()) {
+                                        IconButton(onClick = {
+                                            lyricsQuery = ""
+                                            onClearLyricsSearch()
+                                        }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear lyrics query")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lyrics_search_input"),
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Button(
+                                onClick = { onSearchLyrics(lyricsQuery) },
+                                enabled = lyricsQuery.isNotBlank() && lyricsSearchState !is LyricsSearchUiState.Loading,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lyrics_search_btn"),
+                            ) {
+                                if (lyricsSearchState is LyricsSearchUiState.Loading) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Searching LRCLIB…")
+                                } else {
+                                    Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Search Lyrics")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when (lyricsSearchState) {
+                    is LyricsSearchUiState.Error -> {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = lyricsSearchState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    is LyricsSearchUiState.Success -> {
+                        item {
+                            SectionHeader(
+                                title = "Lyrics Matches (${lyricsSearchState.results.size})",
+                                topPadding = 4.dp,
+                            )
+                        }
+                        items(
+                            lyricsSearchState.results,
+                            key = { "lrc_${it.id}_${it.title}_${it.durationSec}" },
+                        ) { res ->
+                            LyricsSearchResultCard(
+                                result = res,
+                                onAddToSong = { pendingLyricsToAttach = res },
+                            )
+                        }
+                    }
+
+                    else -> {
+                        item {
+                            Text(
+                                text = "Search any song title or artist to preview synced lyrics and attach them directly to your preferred song in Library.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             SearchModeTab.LINK_PARSER -> {
                 item {
                     Surface(
@@ -933,6 +1081,227 @@ fun SearchScreen(
             }
         }
     }
+
+    pendingLyricsToAttach?.let { chosenLyrics ->
+        AttachLyricsToSongDialog(
+            lyrics = chosenLyrics,
+            allTracks = allTracks,
+            currentTrackId = currentTrackId,
+            onDismiss = { pendingLyricsToAttach = null },
+            onSelectTrack = { target ->
+                onApplyLyricsToTrack(target, chosenLyrics)
+                pendingLyricsToAttach = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun LyricsSearchResultCard(
+    result: LyricsLookupResult,
+    onAddToSong: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val preview = remember(result) {
+        result.bestText.orEmpty()
+            .lines()
+            .filter { it.isNotBlank() }
+            .take(if (expanded) 18 else 3)
+            .joinToString("\n")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .clickable { expanded = !expanded },
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FormatBadge(
+                        label = when {
+                            result.isSynced -> "SYNCED LRC"
+                            !result.plainLyrics.isNullOrBlank() -> "PLAIN"
+                            else -> "INSTRUMENTAL"
+                        },
+                        accent = if (result.isSynced) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                        container = if (result.isSynced) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                    if (result.durationSec > 0) {
+                        Text(
+                            text = FormatUtils.formatTime(result.durationSec * 1000L),
+                            style = MonoTimeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (preview.isNotBlank()) {
+                    Text(
+                        text = if (expanded) "Hide" else "Preview",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = result.title.ifBlank { "Untitled" },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = buildString {
+                    append(result.artist.ifBlank { "Unknown Artist" })
+                    if (result.albumName.isNotBlank()) append(" · ${result.albumName}")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (preview.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
+            if (result.bestText != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = onAddToSong,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("attach_lyrics_btn_${result.id}"),
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add to Song")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachLyricsToSongDialog(
+    lyrics: LyricsLookupResult,
+    allTracks: List<TrackEntity>,
+    currentTrackId: Long?,
+    onDismiss: () -> Unit,
+    onSelectTrack: (TrackEntity) -> Unit,
+) {
+    var filter by remember { mutableStateOf("") }
+    val orderedTracks = remember(allTracks, filter, currentTrackId, lyrics) {
+        val q = filter.trim().lowercase()
+        val lyrTitle = lyrics.title.lowercase()
+        allTracks
+            .filter {
+                q.isBlank() ||
+                    it.title.lowercase().contains(q) ||
+                    it.artist.lowercase().contains(q)
+            }
+            .sortedWith(
+                compareByDescending<TrackEntity> { it.id == currentTrackId }
+                    .thenByDescending { it.title.lowercase().contains(lyrTitle) && lyrTitle.length >= 3 }
+                    .thenBy { it.title.lowercase() }
+            )
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Lyrics to Song") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Attaching \"${lyrics.title}\" by ${lyrics.artist}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    placeholder = { Text("Filter your songs…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.height(260.dp),
+                ) {
+                    items(orderedTracks, key = { "pick_${it.id}" }) { track ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectTrack(track) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrackCoverArt(
+                                coverKey = track.coverKey,
+                                coverUri = track.coverUri,
+                                modifier = Modifier.size(40.dp),
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title + if (track.id == currentTrackId) " (Playing)" else "",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (track.id == currentTrackId) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = track.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (track.lyricsLrc.isNotBlank()) {
+                                FormatBadge(
+                                    label = "HAS LRC",
+                                    accent = MaterialTheme.colorScheme.tertiary,
+                                    container = MaterialTheme.colorScheme.tertiaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @Composable

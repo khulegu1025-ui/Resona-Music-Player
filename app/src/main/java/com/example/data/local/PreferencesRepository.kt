@@ -30,6 +30,10 @@ data class UserPreferences(
     val channelBalance: Float = 0f,
     val bluetoothAutoResume: Boolean = true,
     val bluetoothAutoPause: Boolean = true,
+    val smoothTransitionsEnabled: Boolean = true,
+    val transitionDurationMs: Int = 2000,
+    val skipSilenceEnabled: Boolean = true,
+    val autoNormalizeVolume: Boolean = true,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeState = RepeatModeState.ALL,
     val lastTrackId: Long = -1L,
@@ -63,6 +67,10 @@ class PreferencesRepository(private val context: Context) {
         val CHANNEL_BALANCE = floatPreferencesKey("channel_balance")
         val BT_AUTO_RESUME = booleanPreferencesKey("bt_auto_resume")
         val BT_AUTO_PAUSE = booleanPreferencesKey("bt_auto_pause")
+        val SMOOTH_TRANSITIONS = booleanPreferencesKey("smooth_transitions")
+        val TRANSITION_DURATION_MS = intPreferencesKey("transition_duration_ms")
+        val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
+        val AUTO_NORMALIZE_VOLUME = booleanPreferencesKey("auto_normalize_volume")
         val SHUFFLE = booleanPreferencesKey("shuffle_enabled")
         val REPEAT_MODE = stringPreferencesKey("repeat_mode")
         val LAST_TRACK_ID = longPreferencesKey("last_track_id")
@@ -106,6 +114,10 @@ class PreferencesRepository(private val context: Context) {
             channelBalance = prefs[Keys.CHANNEL_BALANCE] ?: 0f,
             bluetoothAutoResume = prefs[Keys.BT_AUTO_RESUME] ?: true,
             bluetoothAutoPause = prefs[Keys.BT_AUTO_PAUSE] ?: true,
+            smoothTransitionsEnabled = prefs[Keys.SMOOTH_TRANSITIONS] ?: true,
+            transitionDurationMs = prefs[Keys.TRANSITION_DURATION_MS] ?: 2000,
+            skipSilenceEnabled = prefs[Keys.SKIP_SILENCE] ?: true,
+            autoNormalizeVolume = prefs[Keys.AUTO_NORMALIZE_VOLUME] ?: true,
             shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
             repeatMode = repeat,
             lastTrackId = prefs[Keys.LAST_TRACK_ID] ?: -1L,
@@ -173,6 +185,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBluetoothAutoPause(enabled: Boolean) {
         context.resonaDataStore.edit { it[Keys.BT_AUTO_PAUSE] = enabled }
+    }
+
+    suspend fun setSmoothTransitionsEnabled(enabled: Boolean) {
+        context.resonaDataStore.edit { it[Keys.SMOOTH_TRANSITIONS] = enabled }
+    }
+
+    suspend fun setTransitionDurationMs(durationMs: Int) {
+        context.resonaDataStore.edit { it[Keys.TRANSITION_DURATION_MS] = durationMs.coerceIn(500, 5000) }
+    }
+
+    suspend fun setSkipSilenceEnabled(enabled: Boolean) {
+        context.resonaDataStore.edit { it[Keys.SKIP_SILENCE] = enabled }
+    }
+
+    suspend fun setAutoNormalizeVolume(enabled: Boolean) {
+        context.resonaDataStore.edit { it[Keys.AUTO_NORMALIZE_VOLUME] = enabled }
     }
 
     suspend fun setShuffle(enabled: Boolean) {

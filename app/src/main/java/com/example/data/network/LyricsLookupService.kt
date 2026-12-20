@@ -11,8 +11,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 data class LyricsLookupResult(
+    val id: Long = 0L,
     val title: String,
     val artist: String,
+    val albumName: String = "",
+    val durationSec: Int = 0,
     val syncedLyrics: String?,
     val plainLyrics: String?,
     val isInstrumental: Boolean,
@@ -114,6 +117,35 @@ class LyricsLookupService(
         }
     }
 
+    suspend fun searchLyricsList(query: String): Result<List<LyricsLookupResult>> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Enter a song title, artist, or phrase to search lyrics."))
+            }
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://lrclib.net/api/search?q=${enc(trimmed)}")
+                    .header("User-Agent", userAgent)
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        throw IllegalStateException("Lyrics search returned HTTP ${res.code}.")
+                    }
+                    val arr = JSONArray(res.body?.string().orEmpty())
+                    val list = mutableListOf<LyricsLookupResult>()
+                    for (i in 0 until arr.length().coerceAtMost(20)) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val parsed = parseSingle(obj)
+                        if (parsed.bestText != null || parsed.isInstrumental) {
+                            list.add(parsed)
+                        }
+                    }
+                    list.sortedByDescending { it.isSynced }
+                }
+            }
+        }
+
     private fun pickBestMatch(array: JSONArray, targetDurationMs: Long): LyricsLookupResult? {
         if (array.length() == 0) return null
         val targetSec = targetDurationMs / 1000.0
@@ -146,8 +178,11 @@ class LyricsLookupService(
         val synced = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
         val plain = obj.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
         return LyricsLookupResult(
+            id = obj.optLong("id", 0L),
             title = obj.optString("trackName"),
             artist = obj.optString("artistName"),
+            albumName = obj.optString("albumName").takeIf { it != "null" }.orEmpty(),
+            durationSec = obj.optDouble("duration", 0.0).toInt(),
             syncedLyrics = synced,
             plainLyrics = plain,
             isInstrumental = obj.optBoolean("instrumental", false),

@@ -13,6 +13,7 @@ import com.example.data.model.PlaylistEntity
 import com.example.data.model.PlaylistTrackCrossRef
 import com.example.data.model.TrackEntity
 import com.example.data.model.TrackSourceType
+import com.example.data.network.LyricsLookupResult
 import com.example.data.network.OpenAudioAlbumResult
 import com.example.data.network.OpenAudioTrack
 import com.example.data.network.ParsedMediaLink
@@ -63,6 +64,13 @@ sealed interface OpenAlbumDetailUiState {
     data class Loading(val album: OpenAudioAlbumResult) : OpenAlbumDetailUiState
     data class Success(val album: OpenAudioAlbumResult, val tracks: List<OpenAudioTrack>) : OpenAlbumDetailUiState
     data class Error(val album: OpenAudioAlbumResult, val message: String) : OpenAlbumDetailUiState
+}
+
+sealed interface LyricsSearchUiState {
+    data object Idle : LyricsSearchUiState
+    data object Loading : LyricsSearchUiState
+    data class Success(val query: String, val results: List<LyricsLookupResult>) : LyricsSearchUiState
+    data class Error(val message: String) : LyricsSearchUiState
 }
 
 class ResonaMainViewModel(application: Application) : AndroidViewModel(application) {
@@ -133,6 +141,9 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isFetchingLyrics = MutableStateFlow(false)
     val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
+
+    private val _lyricsSearchState = MutableStateFlow<LyricsSearchUiState>(LyricsSearchUiState.Idle)
+    val lyricsSearchState: StateFlow<LyricsSearchUiState> = _lyricsSearchState.asStateFlow()
 
     private val _nowPlayingExpanded = MutableStateFlow(false)
     val nowPlayingExpanded: StateFlow<Boolean> = _nowPlayingExpanded.asStateFlow()
@@ -652,6 +663,43 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun searchLyricsOnline(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _lyricsSearchState.value = LyricsSearchUiState.Error("Enter a song title, artist, or lyric line to search.")
+            return
+        }
+        viewModelScope.launch {
+            _lyricsSearchState.value = LyricsSearchUiState.Loading
+            lyricsLookup.searchLyricsList(trimmed)
+                .onSuccess { results ->
+                    if (results.isEmpty()) {
+                        _lyricsSearchState.value = LyricsSearchUiState.Error("No lyrics found for \"$trimmed\". Try a shorter title or artist name.")
+                    } else {
+                        _lyricsSearchState.value = LyricsSearchUiState.Success(trimmed, results)
+                    }
+                }
+                .onFailure { err ->
+                    _lyricsSearchState.value = LyricsSearchUiState.Error(err.localizedMessage ?: "Lyrics search failed.")
+                }
+        }
+    }
+
+    fun clearLyricsSearch() {
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
+    }
+
+    fun applyLyricsToTrack(track: TrackEntity, lyricsResult: LyricsLookupResult) {
+        val text = lyricsResult.bestText ?: return
+        viewModelScope.launch {
+            musicRepo.updateTrack(track.copy(lyricsLrc = text))
+            _snackbarEvents.tryEmit(
+                if (lyricsResult.isSynced) "Added synced lyrics to \"${track.title}\""
+                else "Added lyrics to \"${track.title}\""
+            )
+        }
+    }
+
     fun cancelDownload(taskId: Long) = downloader.cancelDownload(taskId)
     fun removeDownloadTask(taskId: Long) = downloader.removeTask(taskId)
 
@@ -835,5 +883,21 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setBluetoothAutoResume(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setBluetoothAutoResume(enabled) }
+    }
+
+    fun setSmoothTransitionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSmoothTransitionsEnabled(enabled) }
+    }
+
+    fun setTransitionDurationMs(durationMs: Int) {
+        viewModelScope.launch { prefsRepo.setTransitionDurationMs(durationMs) }
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSkipSilenceEnabled(enabled) }
+    }
+
+    fun setAutoNormalizeVolume(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoNormalizeVolume(enabled) }
     }
 }
