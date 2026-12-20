@@ -72,6 +72,7 @@ fun TrackOptionsSheet(
     onAttachCover: (Uri) -> Unit,
     onAttachVideo: (Uri) -> Unit,
     onAttachAudio: (Uri) -> Unit,
+    onFetchLyricsOnline: () -> Unit,
     onImportLrc: (Uri) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -198,6 +199,11 @@ fun TrackOptionsSheet(
 
             SheetActionRow(Icons.Rounded.VideoLibrary, "Link companion music video (MP4)") {
                 videoPicker.launch(arrayOf("video/mp4", "video/*"))
+            }
+
+            SheetActionRow(Icons.Rounded.Lyrics, "Fetch synced lyrics online (LRCLIB)") {
+                onFetchLyricsOnline()
+                onDismiss()
             }
 
             SheetActionRow(Icons.Rounded.Lyrics, "Import timed .lrc lyrics file") {

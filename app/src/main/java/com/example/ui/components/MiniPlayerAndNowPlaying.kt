@@ -203,6 +203,8 @@ fun NowPlayingScreen(
     playback: ActivePlaybackState,
     audioOutput: AudioOutputStatus,
     sleepTimerSecondsLeft: Int = 0,
+    isFetchingLyrics: Boolean = false,
+    onFetchLyrics: (() -> Unit)? = null,
     onCollapse: () -> Unit,
     onPlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -437,6 +439,8 @@ fun NowPlayingScreen(
                             SyncedLyricsPanel(
                                 lyricsLrc = track.lyricsLrc,
                                 positionMs = displayPosMs,
+                                isFetchingLyrics = isFetchingLyrics,
+                                onFetchLyrics = onFetchLyrics,
                                 onSeekTo = onSeekTo,
                             )
                         }
@@ -789,6 +793,8 @@ private fun ModePill(
 private fun SyncedLyricsPanel(
     lyricsLrc: String,
     positionMs: Long,
+    isFetchingLyrics: Boolean = false,
+    onFetchLyrics: (() -> Unit)? = null,
     onSeekTo: (Long) -> Unit,
 ) {
     val lines = remember(lyricsLrc) { LrcParser.parse(lyricsLrc) }
@@ -823,11 +829,34 @@ private fun SyncedLyricsPanel(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Open the track menu to paste or import a timed .lrc file.",
+                text = "Fetch timed lyrics online from LRCLIB or import a local .lrc file.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            if (onFetchLyrics != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                androidx.compose.material3.Button(
+                    onClick = onFetchLyrics,
+                    enabled = !isFetchingLyrics,
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("now_playing_fetch_lyrics_btn"),
+                ) {
+                    if (isFetchingLyrics) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Searching LRCLIB…")
+                    } else {
+                        Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Auto-Fetch Synced Lyrics")
+                    }
+                }
+            }
         }
         return
     }

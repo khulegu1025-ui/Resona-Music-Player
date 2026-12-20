@@ -145,6 +145,11 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
     val isScanningDevice by viewModel.isScanningDevice.collectAsStateWithLifecycle()
     val lastScanSummary by viewModel.lastScanSummary.collectAsStateWithLifecycle()
     val sleepTimerSecondsLeft by viewModel.sleepTimerSecondsLeft.collectAsStateWithLifecycle()
+    val openMusicState by viewModel.openMusicState.collectAsStateWithLifecycle()
+    val openAlbumDetailState by viewModel.openAlbumDetailState.collectAsStateWithLifecycle()
+    val preferLossless by viewModel.preferLossless.collectAsStateWithLifecycle()
+    val autoFetchLyrics by viewModel.autoFetchLyricsOnDownload.collectAsStateWithLifecycle()
+    val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(ResonaDestination.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -354,11 +359,22 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                                 downloads = downloads,
                                 searchQuery = searchQuery,
                                 linkParseState = linkParseState,
+                                openMusicState = openMusicState,
+                                openAlbumDetailState = openAlbumDetailState,
+                                preferLossless = preferLossless,
+                                autoFetchLyrics = autoFetchLyrics,
                                 currentTrackId = currentTrack?.id,
                                 playback = playback,
                                 onSearchQueryChange = viewModel::setSearchQuery,
                                 onParseLink = viewModel::parseMediaLink,
                                 onClearLinkState = viewModel::clearLinkParseState,
+                                onSearchOpenMusic = viewModel::searchOpenMusic,
+                                onSelectOpenAlbum = { viewModel.selectOpenAlbum(it) },
+                                onCloseOpenAlbum = viewModel::closeOpenAlbum,
+                                onPreferLosslessChange = viewModel::setPreferLossless,
+                                onAutoFetchLyricsChange = viewModel::setAutoFetchLyricsOnDownload,
+                                onDownloadSingleOpenTrack = viewModel::downloadSingleOpenTrack,
+                                onDownloadOpenAlbumInOrder = viewModel::downloadOpenAlbumInOrder,
                                 onSaveBookmark = viewModel::saveBookmarkFromLink,
                                 onStartDownload = viewModel::downloadDirectMedia,
                                 onCancelDownload = viewModel::cancelDownload,
@@ -427,6 +443,8 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
                     playback = playback,
                     audioOutput = audioOutput,
                     sleepTimerSecondsLeft = sleepTimerSecondsLeft,
+                    isFetchingLyrics = isFetchingLyrics,
+                    onFetchLyrics = { viewModel.fetchLyricsForTrack(active) },
                     onCollapse = { viewModel.setNowPlayingExpanded(false) },
                     onPlayPause = viewModel::togglePlayPause,
                     onSeekTo = viewModel::seekTo,
@@ -465,6 +483,7 @@ private fun ResonaAppRoot(viewModel: ResonaMainViewModel) {
             onAttachCover = { uri -> viewModel.attachCoverArt(latest, uri) },
             onAttachVideo = { uri -> viewModel.attachCompanionVideo(latest, uri) },
             onAttachAudio = { uri -> viewModel.attachAudioToBookmark(latest, uri) },
+            onFetchLyricsOnline = { viewModel.fetchLyricsForTrack(latest) },
             onImportLrc = { uri -> viewModel.importLrcForTrack(latest, uri) },
             onDelete = { viewModel.deleteTrack(latest) },
         )

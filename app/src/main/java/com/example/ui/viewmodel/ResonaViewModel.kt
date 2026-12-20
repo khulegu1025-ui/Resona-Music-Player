@@ -13,6 +13,8 @@ import com.example.data.model.PlaylistEntity
 import com.example.data.model.PlaylistTrackCrossRef
 import com.example.data.model.TrackEntity
 import com.example.data.model.TrackSourceType
+import com.example.data.network.OpenAudioAlbumResult
+import com.example.data.network.OpenAudioTrack
 import com.example.data.network.ParsedMediaLink
 import com.example.playback.ActivePlaybackState
 import com.example.playback.EqHardwareState
@@ -49,6 +51,20 @@ sealed interface LinkParseUiState {
     data class Error(val message: String) : LinkParseUiState
 }
 
+sealed interface OpenMusicUiState {
+    data object Idle : OpenMusicUiState
+    data object Loading : OpenMusicUiState
+    data class Success(val query: String, val albums: List<OpenAudioAlbumResult>) : OpenMusicUiState
+    data class Error(val message: String) : OpenMusicUiState
+}
+
+sealed interface OpenAlbumDetailUiState {
+    data object Closed : OpenAlbumDetailUiState
+    data class Loading(val album: OpenAudioAlbumResult) : OpenAlbumDetailUiState
+    data class Success(val album: OpenAudioAlbumResult, val tracks: List<OpenAudioTrack>) : OpenAlbumDetailUiState
+    data class Error(val album: OpenAudioAlbumResult, val message: String) : OpenAlbumDetailUiState
+}
+
 class ResonaMainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ResonaApplication
@@ -60,6 +76,8 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
     private val importer = app.localMediaImporter
     private val deviceScanner = app.deviceAudioScanner
     private val parser = app.oEmbedParserService
+    private val openMusic = app.openMusicDiscoveryService
+    private val lyricsLookup = app.lyricsLookupService
     private val downloader = app.mediaDownloadManager
 
     val allTracks: StateFlow<List<TrackEntity>> = musicRepo.allTracks
@@ -100,6 +118,21 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _linkParseState = MutableStateFlow<LinkParseUiState>(LinkParseUiState.Idle)
     val linkParseState: StateFlow<LinkParseUiState> = _linkParseState.asStateFlow()
+
+    private val _openMusicState = MutableStateFlow<OpenMusicUiState>(OpenMusicUiState.Idle)
+    val openMusicState: StateFlow<OpenMusicUiState> = _openMusicState.asStateFlow()
+
+    private val _openAlbumDetailState = MutableStateFlow<OpenAlbumDetailUiState>(OpenAlbumDetailUiState.Closed)
+    val openAlbumDetailState: StateFlow<OpenAlbumDetailUiState> = _openAlbumDetailState.asStateFlow()
+
+    private val _preferLossless = MutableStateFlow(true)
+    val preferLossless: StateFlow<Boolean> = _preferLossless.asStateFlow()
+
+    private val _autoFetchLyricsOnDownload = MutableStateFlow(true)
+    val autoFetchLyricsOnDownload: StateFlow<Boolean> = _autoFetchLyricsOnDownload.asStateFlow()
+
+    private val _isFetchingLyrics = MutableStateFlow(false)
+    val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
 
     private val _nowPlayingExpanded = MutableStateFlow(false)
     val nowPlayingExpanded: StateFlow<Boolean> = _nowPlayingExpanded.asStateFlow()
@@ -451,25 +484,171 @@ class ResonaMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun downloadDirectMedia(parsed: ParsedMediaLink, requestedFormat: String) {
         if (!parsed.isDirectDownloadable) {
-            _snackbarEvents.tryEmit("Platform DRM streams cannot be downloaded directly. Save as a card or use an M3U/RSS/direct URL list.")
+            _snackbarEvents.tryEmit("Platform DRM streams cannot be downloaded directly. Save as a card or use Open Audio / M3U / RSS / direct URLs.")
             return
         }
+        val withLyrics = _autoFetchLyricsOnDownload.value
         if (parsed.batchItems.isNotEmpty()) {
-            downloader.enqueueBatchDownload(parsed.batchItems, requestedFormat) { done, total ->
-                if (done == total) {
-                    _snackbarEvents.tryEmit("Batch complete: downloaded $total item(s) to Local Music")
+            viewModelScope.launch {
+                val plId = musicRepo.createPlaylist(
+                    name = parsed.title.take(40),
+                    description = "Batch download (${parsed.batchItems.size} tracks)",
+                    coverKey = "analog",
+                )
+                downloader.enqueueBatchDownload(
+                    items = parsed.batchItems,
+                    preferredFormat = requestedFormat,
+                    autoFetchLyrics = withLyrics,
+                    onTrackSaved = { _, saved ->
+                        viewModelScope.launch {
+                            musicRepo.addTrackToPlaylist(plId, saved.id)
+                        }
+                    },
+                ) { done, total ->
+                    if (done == total) {
+                        _snackbarEvents.tryEmit("Batch complete: $total track(s) added in order to \"${parsed.title.take(32)}\"")
+                    }
                 }
+                _snackbarEvents.tryEmit("Downloading ${parsed.batchItems.size} track(s) in order${if (withLyrics) " + lyrics" else ""}")
             }
-            _snackbarEvents.tryEmit("Queued all ${parsed.batchItems.size} songs for offline download")
         } else {
-            downloader.enqueueDownload(parsed, requestedFormat) { result ->
+            downloader.enqueueDownload(parsed, requestedFormat, autoFetchLyrics = withLyrics) { result ->
                 result.onSuccess { track ->
-                    _snackbarEvents.tryEmit("Downloaded \"${track.title}\" (${track.formatBadge}) offline")
+                    val lyricsNote = if (track.lyricsLrc.isNotBlank()) " + lyrics" else ""
+                    _snackbarEvents.tryEmit("Downloaded \"${track.title}\" (${track.formatBadge}$lyricsNote)")
                 }.onFailure { err ->
                     _snackbarEvents.tryEmit("Download failed: ${err.localizedMessage ?: "Network error"}")
                 }
             }
             _snackbarEvents.tryEmit("Started ${requestedFormat.uppercase()} download: ${parsed.title}")
+        }
+    }
+
+    // Open-access / Creative Commons music discovery (Internet Archive)
+    fun setPreferLossless(prefer: Boolean) {
+        _preferLossless.value = prefer
+        val current = _openAlbumDetailState.value
+        if (current is OpenAlbumDetailUiState.Success) {
+            selectOpenAlbum(current.album, prefer)
+        }
+    }
+
+    fun setAutoFetchLyricsOnDownload(enabled: Boolean) {
+        _autoFetchLyricsOnDownload.value = enabled
+    }
+
+    fun searchOpenMusic(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _openMusicState.value = OpenMusicUiState.Error("Enter an artist, genre, or album name to search.")
+            return
+        }
+        viewModelScope.launch {
+            _openAlbumDetailState.value = OpenAlbumDetailUiState.Closed
+            _openMusicState.value = OpenMusicUiState.Loading
+            openMusic.searchOpenMusic(trimmed)
+                .onSuccess { albums ->
+                    if (albums.isEmpty()) {
+                        _openMusicState.value = OpenMusicUiState.Error("No open-access music matched \"$trimmed\". Try a genre like jazz, lofi, ambient, piano, or synthwave.")
+                    } else {
+                        _openMusicState.value = OpenMusicUiState.Success(trimmed, albums)
+                    }
+                }
+                .onFailure { err ->
+                    _openMusicState.value = OpenMusicUiState.Error(err.localizedMessage ?: "Search failed. Check your connection.")
+                }
+        }
+    }
+
+    fun selectOpenAlbum(album: OpenAudioAlbumResult, preferLossless: Boolean = _preferLossless.value) {
+        viewModelScope.launch {
+            _openAlbumDetailState.value = OpenAlbumDetailUiState.Loading(album)
+            openMusic.fetchAlbumTracks(album, preferLossless = preferLossless)
+                .onSuccess { tracks ->
+                    _openAlbumDetailState.value = OpenAlbumDetailUiState.Success(album, tracks)
+                }
+                .onFailure { err ->
+                    _openAlbumDetailState.value = OpenAlbumDetailUiState.Error(album, err.localizedMessage ?: "Could not load tracks.")
+                }
+        }
+    }
+
+    fun closeOpenAlbum() {
+        _openAlbumDetailState.value = OpenAlbumDetailUiState.Closed
+    }
+
+    fun downloadSingleOpenTrack(track: OpenAudioTrack) {
+        val withLyrics = _autoFetchLyricsOnDownload.value
+        downloader.enqueueDownload(track.toParsedMediaLink(), track.format, autoFetchLyrics = withLyrics) { res ->
+            res.onSuccess { saved ->
+                val lyricsNote = if (saved.lyricsLrc.isNotBlank()) " + lyrics" else ""
+                _snackbarEvents.tryEmit("Downloaded \"${saved.title}\" (${saved.formatBadge}$lyricsNote)")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit("Download failed: ${err.localizedMessage ?: "Network error"}")
+            }
+        }
+        _snackbarEvents.tryEmit("Queued \"${track.title}\" (${track.format})")
+    }
+
+    fun downloadOpenAlbumInOrder(album: OpenAudioAlbumResult, tracks: List<OpenAudioTrack>) {
+        if (tracks.isEmpty()) return
+        val withLyrics = _autoFetchLyricsOnDownload.value
+        val parsedItems = tracks.map { it.toParsedMediaLink() }
+        viewModelScope.launch {
+            val plId = musicRepo.createPlaylist(
+                name = album.title.take(40),
+                description = "${album.artist} · ${tracks.size} tracks (${album.licenseLabel})",
+                coverKey = "amber",
+            )
+            downloader.enqueueBatchDownload(
+                items = parsedItems,
+                preferredFormat = if (_preferLossless.value) "FLAC" else "MP3",
+                autoFetchLyrics = withLyrics,
+                onTrackSaved = { _, saved ->
+                    viewModelScope.launch {
+                        musicRepo.addTrackToPlaylist(plId, saved.id)
+                    }
+                },
+            ) { done, total ->
+                if (done == total) {
+                    _snackbarEvents.tryEmit("Finished! $total song(s) saved in order to playlist \"${album.title.take(30)}\"")
+                }
+            }
+            _snackbarEvents.tryEmit("Downloading ${tracks.size} song(s) in order${if (withLyrics) " + auto-lyrics" else ""}…")
+        }
+    }
+
+    // One-tap synced lyrics auto-fetch via LRCLIB for any track in Library
+    fun fetchLyricsForTrack(track: TrackEntity) {
+        if (_isFetchingLyrics.value) return
+        viewModelScope.launch {
+            _isFetchingLyrics.value = true
+            lyricsLookup.fetchLyrics(
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs,
+            ).onSuccess { result ->
+                val text = result.bestText
+                when {
+                    text != null -> {
+                        musicRepo.updateTrack(track.copy(lyricsLrc = text))
+                        _snackbarEvents.tryEmit(
+                            if (result.isSynced) "Fetched synced lyrics for \"${track.title}\""
+                            else "Fetched plain lyrics for \"${track.title}\""
+                        )
+                    }
+                    result.isInstrumental -> {
+                        _snackbarEvents.tryEmit("\"${track.title}\" is listed as instrumental.")
+                    }
+                    else -> {
+                        _snackbarEvents.tryEmit("No lyrics available for \"${track.title}\" yet.")
+                    }
+                }
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not find lyrics for \"${track.title}\"")
+            }
+            _isFetchingLyrics.value = false
         }
     }
 

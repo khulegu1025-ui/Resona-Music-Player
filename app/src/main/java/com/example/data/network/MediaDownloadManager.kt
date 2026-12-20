@@ -26,6 +26,7 @@ class MediaDownloadManager(
     private val context: Context,
     private val downloadTaskDao: DownloadTaskDao,
     private val trackDao: TrackDao,
+    private val lyricsLookupService: LyricsLookupService? = null,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -38,16 +39,12 @@ class MediaDownloadManager(
     fun enqueueDownload(
         parsed: ParsedMediaLink,
         requestedFormat: String,
+        autoFetchLyrics: Boolean = false,
         onComplete: (Result<TrackEntity>) -> Unit = {},
     ) {
         scope.launch {
-            val safeName = parsed.title
-                .replace(Regex("[^a-zA-Z0-9._\\- ]"), "")
-                .trim()
-                .replace(" ", "_")
-                .ifBlank { "resona_track" }
-                .take(48)
-            val ext = requestedFormat.lowercase().takeIf { it in listOf("mp3", "m4a", "wav", "ogg", "flac", "mp4") } ?: "mp3"
+            val safeName = sanitizeFileName(parsed.title)
+            val ext = resolveExtension(requestedFormat)
             val fileName = "${safeName}_${System.currentTimeMillis()}.$ext"
             val taskId = downloadTaskDao.insertTask(
                 DownloadTaskEntity(
@@ -62,7 +59,7 @@ class MediaDownloadManager(
                 )
             )
             val job = launch {
-                performDownload(taskId, parsed, fileName, ext, onComplete)
+                performDownload(taskId, parsed, fileName, ext, autoFetchLyrics, onComplete)
             }
             activeJobs[taskId] = job
             job.invokeOnCompletion { activeJobs.remove(taskId) }
@@ -72,21 +69,62 @@ class MediaDownloadManager(
     fun enqueueBatchDownload(
         items: List<ParsedMediaLink>,
         preferredFormat: String,
+        autoFetchLyrics: Boolean = false,
+        onTrackSaved: (index: Int, track: TrackEntity) -> Unit = { _, _ -> },
         onProgressBatch: (completed: Int, total: Int) -> Unit = { _, _ -> },
     ) {
         if (items.isEmpty()) return
-        var finished = 0
-        val total = items.size
-        items.forEach { item ->
-            val fmt = item.detectedFormat.takeIf {
-                it.lowercase() in listOf("mp3", "m4a", "wav", "ogg", "flac", "mp4")
-            } ?: preferredFormat
-            enqueueDownload(item, fmt) {
+        // Download sequentially in exact playlist/track order so order is preserved
+        scope.launch {
+            val total = items.size
+            // Pre-insert queued tasks in order so the user sees the full queue right away
+            val taskEntries = items.mapIndexed { idx, item ->
+                val fmt = item.detectedFormat.takeIf {
+                    it.lowercase() in listOf("mp3", "m4a", "wav", "ogg", "flac", "mp4")
+                } ?: preferredFormat
+                val ext = resolveExtension(fmt)
+                val fileName = "${String.format(java.util.Locale.US, "%02d", idx + 1)}_${sanitizeFileName(item.title)}_${System.currentTimeMillis()}.$ext"
+                val taskId = downloadTaskDao.insertTask(
+                    DownloadTaskEntity(
+                        title = "${idx + 1}. ${item.title}",
+                        artist = item.artist,
+                        sourceUrl = item.originalUrl,
+                        targetFileName = fileName,
+                        mediaType = ext.uppercase(),
+                        coverUri = item.thumbnailUrl,
+                        totalBytes = item.contentLengthBytes,
+                        status = DownloadStatus.QUEUED.name,
+                    )
+                )
+                Triple(taskId, fileName, ext)
+            }
+
+            var finished = 0
+            items.forEachIndexed { idx, item ->
+                val (taskId, fileName, ext) = taskEntries[idx]
+                val trackJob = launch {
+                    performDownload(taskId, item, fileName, ext, autoFetchLyrics) { res ->
+                        res.onSuccess { saved -> onTrackSaved(idx, saved) }
+                    }
+                }
+                activeJobs[taskId] = trackJob
+                trackJob.join()
+                activeJobs.remove(taskId)
                 finished++
                 onProgressBatch(finished, total)
             }
         }
     }
+
+    private fun sanitizeFileName(raw: String): String = raw
+        .replace(Regex("[^a-zA-Z0-9._\\- ]"), "")
+        .trim()
+        .replace(" ", "_")
+        .ifBlank { "resona_track" }
+        .take(48)
+
+    private fun resolveExtension(requestedFormat: String): String =
+        requestedFormat.lowercase().takeIf { it in listOf("mp3", "m4a", "wav", "ogg", "flac", "mp4") } ?: "mp3"
 
     fun cancelDownload(taskId: Long) {
         activeJobs[taskId]?.cancel()
@@ -112,6 +150,7 @@ class MediaDownloadManager(
         parsed: ParsedMediaLink,
         fileName: String,
         ext: String,
+        autoFetchLyrics: Boolean,
         onComplete: (Result<TrackEntity>) -> Unit,
     ) {
         val dir = File(context.filesDir, "offline_media").apply { mkdirs() }
@@ -172,8 +211,20 @@ class MediaDownloadManager(
             }
             runCatching { retriever.release() }
 
-            val localUri = Uri.fromFile(targetFile).toString()
             val isVideo = ext == "mp4" || parsed.sourceKind == LinkSourceKind.DIRECT_VIDEO
+            // Optionally auto-fetch synced lyrics from LRCLIB
+            val fetchedLyrics = if (autoFetchLyrics && lyricsLookupService != null && !isVideo) {
+                lyricsLookupService.fetchLyrics(
+                    title = parsed.title,
+                    artist = parsed.artist,
+                    album = parsed.album,
+                    durationMs = durationMs,
+                ).getOrNull()?.bestText.orEmpty()
+            } else {
+                ""
+            }
+
+            val localUri = Uri.fromFile(targetFile).toString()
             val newTrack = TrackEntity(
                 title = parsed.title,
                 artist = parsed.artist,
@@ -187,6 +238,7 @@ class MediaDownloadManager(
                 sourceUrl = parsed.originalUrl,
                 formatBadge = ext.uppercase(),
                 bitrateKbps = bitrateKbps,
+                lyricsLrc = fetchedLyrics,
                 moodTag = "Offline DL",
             )
             val id = trackDao.insertTrack(newTrack)

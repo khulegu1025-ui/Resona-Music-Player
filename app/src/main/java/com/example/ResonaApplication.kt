@@ -4,8 +4,10 @@ import android.app.Application
 import com.example.data.importmedia.LocalMediaImporter
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ResonaDatabase
+import com.example.data.network.LyricsLookupService
 import com.example.data.network.MediaDownloadManager
 import com.example.data.network.OEmbedParserService
+import com.example.data.network.OpenMusicDiscoveryService
 import com.example.data.repository.EqualizerRepository
 import com.example.data.repository.MusicRepository
 import com.example.playback.AudioEffectsEngine
@@ -37,6 +39,10 @@ class ResonaApplication : Application() {
         private set
     lateinit var oEmbedParserService: OEmbedParserService
         private set
+    lateinit var openMusicDiscoveryService: OpenMusicDiscoveryService
+        private set
+    lateinit var lyricsLookupService: LyricsLookupService
+        private set
     lateinit var mediaDownloadManager: MediaDownloadManager
         private set
     lateinit var localMediaImporter: LocalMediaImporter
@@ -59,10 +65,13 @@ class ResonaApplication : Application() {
         bluetoothAudioMonitor.start()
         playbackController = PlaybackControllerManager(this)
         oEmbedParserService = OEmbedParserService()
+        openMusicDiscoveryService = OpenMusicDiscoveryService()
+        lyricsLookupService = LyricsLookupService()
         mediaDownloadManager = MediaDownloadManager(
             context = this,
             downloadTaskDao = database.downloadTaskDao(),
             trackDao = database.trackDao(),
+            lyricsLookupService = lyricsLookupService,
         )
         localMediaImporter = LocalMediaImporter(this)
         deviceAudioScanner = com.example.data.importmedia.DeviceAudioScanner(this)

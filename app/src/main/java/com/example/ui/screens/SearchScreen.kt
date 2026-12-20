@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,15 +25,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,17 +51,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DownloadStatus
 import com.example.data.model.DownloadTaskEntity
 import com.example.data.model.FormatUtils
 import com.example.data.model.TrackEntity
+import com.example.data.network.OpenAudioAlbumResult
+import com.example.data.network.OpenAudioTrack
 import com.example.data.network.ParsedMediaLink
 import com.example.playback.ActivePlaybackState
 import com.example.ui.components.FormatBadge
@@ -62,18 +77,40 @@ import com.example.ui.components.TrackCoverArt
 import com.example.ui.components.TrackListRow
 import com.example.ui.theme.MonoTimeStyle
 import com.example.ui.viewmodel.LinkParseUiState
+import com.example.ui.viewmodel.OpenAlbumDetailUiState
+import com.example.ui.viewmodel.OpenMusicUiState
 
+private enum class SearchModeTab(val label: String, val icon: ImageVector) {
+    OPEN_AUDIO("Open Audio", Icons.Rounded.Public),
+    LINK_PARSER("Link Parser", Icons.Rounded.Link),
+    LIBRARY("Library", Icons.Rounded.Search),
+}
+
+private val OPEN_GENRE_CHIPS = listOf("Jazz", "Lo-Fi", "Ambient", "Piano", "Synthwave", "Classical")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     allTracks: List<TrackEntity>,
     downloads: List<DownloadTaskEntity>,
     searchQuery: String,
     linkParseState: LinkParseUiState,
+    openMusicState: OpenMusicUiState,
+    openAlbumDetailState: OpenAlbumDetailUiState,
+    preferLossless: Boolean,
+    autoFetchLyrics: Boolean,
     currentTrackId: Long?,
     playback: ActivePlaybackState,
     onSearchQueryChange: (String) -> Unit,
     onParseLink: (String) -> Unit,
     onClearLinkState: () -> Unit,
+    onSearchOpenMusic: (String) -> Unit,
+    onSelectOpenAlbum: (OpenAudioAlbumResult) -> Unit,
+    onCloseOpenAlbum: () -> Unit,
+    onPreferLosslessChange: (Boolean) -> Unit,
+    onAutoFetchLyricsChange: (Boolean) -> Unit,
+    onDownloadSingleOpenTrack: (OpenAudioTrack) -> Unit,
+    onDownloadOpenAlbumInOrder: (OpenAudioAlbumResult, List<OpenAudioTrack>) -> Unit,
     onSaveBookmark: (ParsedMediaLink) -> Unit,
     onStartDownload: (ParsedMediaLink, String) -> Unit,
     onCancelDownload: (Long) -> Unit,
@@ -84,8 +121,14 @@ fun SearchScreen(
     bottomPadding: PaddingValues,
 ) {
     val context = LocalContext.current
-    var linkInput by remember { mutableStateOf("") }
-    var selectedFormat by remember { mutableStateOf("MP3") }
+    var activeTab by rememberSaveable { mutableStateOf(SearchModeTab.OPEN_AUDIO) }
+    var openQuery by rememberSaveable { mutableStateOf("") }
+    var linkInput by rememberSaveable { mutableStateOf("") }
+    var selectedFormat by rememberSaveable { mutableStateOf("MP3") }
+
+    if (activeTab == SearchModeTab.OPEN_AUDIO && openAlbumDetailState !is OpenAlbumDetailUiState.Closed) {
+        BackHandler(onBack = onCloseOpenAlbum)
+    }
 
     val matchingTracks = remember(allTracks, searchQuery) {
         if (searchQuery.isBlank()) emptyList()
@@ -115,332 +158,771 @@ fun SearchScreen(
         item {
             Column {
                 Text(
-                    text = "Search & Parse",
+                    text = "Discover & Parse",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Search offline library, lyrics, or fetch link metadata",
+                    text = "Open-access FLAC/MP3 search, batch links & offline library",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        // Local search bar
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Search tracks, artists, albums, lyrics…") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("search_query_input"),
-            )
-        }
-
-        // Local matches
-        if (searchQuery.isNotBlank()) {
-            item {
-                SectionHeader(title = "Library Matches (${matchingTracks.size})", topPadding = 4.dp)
-            }
-            if (matchingTracks.isEmpty()) {
-                item {
-                    Text(
-                        text = "No offline tracks matched \"$searchQuery\".",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                items(matchingTracks, key = { "search_${it.id}" }) { track ->
-                    TrackListRow(
-                        track = track,
-                        isActive = track.id == currentTrackId,
-                        isPlaying = playback.isPlaying && track.id == currentTrackId,
-                        onPlayClick = { onPlayTrack(track, matchingTracks, false) },
-                        onFavoriteClick = { onToggleFavorite(track) },
-                        onMoreClick = { onMoreClick(track) },
-                    )
-                }
-            }
-        }
-
-        // Link Parser & Compliant Offline Downloader
+        // Segmented mode selector
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SearchModeTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
                         Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Link Parser & Batch Downloader",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = ".m3u playlists, RSS feeds, multi-URL batches & oEmbed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = linkInput,
-                        onValueChange = { linkInput = it },
-                        placeholder = { Text("Paste direct .mp3/.mp4 URLs (one per line), .m3u playlist, RSS feed, or Spotify/YouTube link") },
-                        minLines = 1,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
-                        trailingIcon = {
-                            if (linkInput.isNotEmpty()) {
-                                IconButton(onClick = {
-                                    linkInput = ""
-                                    onClearLinkState()
-                                }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear URL")
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("link_parser_input"),
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = { onParseLink(linkInput) },
-                            enabled = linkInput.isNotBlank() && linkParseState !is LinkParseUiState.Loading,
-                            shape = CircleShape,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("parse_link_button"),
-                        ) {
-                            if (linkParseState is LinkParseUiState.Loading) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Analyzing…")
-                            } else {
-                                Text("Fetch / Parse")
+                                .clickable { activeTab = tab }
+                                .padding(horizontal = 6.dp, vertical = 12.dp)
+                                .testTag("search_tab_${tab.name.lowercase()}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    when (linkParseState) {
-                        is LinkParseUiState.Error -> {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = linkParseState.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
+        when (activeTab) {
+            SearchModeTab.OPEN_AUDIO -> {
+                if (openAlbumDetailState !is OpenAlbumDetailUiState.Closed) {
+                    // Ordered album tracklist detail view
+                    item {
+                        val album = when (openAlbumDetailState) {
+                            is OpenAlbumDetailUiState.Loading -> openAlbumDetailState.album
+                            is OpenAlbumDetailUiState.Success -> openAlbumDetailState.album
+                            is OpenAlbumDetailUiState.Error -> openAlbumDetailState.album
+                            OpenAlbumDetailUiState.Closed -> return@item
                         }
-
-                        is LinkParseUiState.Success -> {
-                            val parsed = linkParseState.result
-                            val hasBatch = parsed.batchItems.isNotEmpty()
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TrackCoverArt(
-                                            coverKey = if (parsed.isDirectDownloadable) "analog" else "midnight",
-                                            coverUri = parsed.thumbnailUrl,
-                                            modifier = Modifier.size(62.dp),
-                                            shape = RoundedCornerShape(12.dp),
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onCloseOpenAlbum,
+                                        modifier = Modifier.testTag("open_album_back_btn"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back to search results",
                                         )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            FormatBadge(label = parsed.sourceKind.label)
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = parsed.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = parsed.artist +
-                                                    if (parsed.contentLengthBytes > 0) " · ${FormatUtils.formatBytes(parsed.contentLengthBytes)}" else "",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
                                     }
+                                    TrackCoverArt(
+                                        coverKey = "amber",
+                                        coverUri = album.coverUrl,
+                                        modifier = Modifier.size(60.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        FormatBadge(label = album.licenseLabel)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = album.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(album.artist)
+                                                if (album.year.isNotBlank()) append(" · ${album.year}")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
 
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Quality + Auto-Lyrics controls
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = preferLossless,
+                                        onClick = { onPreferLosslessChange(true) },
+                                        label = { Text("FLAC / Best") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("quality_flac_chip"),
+                                    )
+                                    FilterChip(
+                                        selected = !preferLossless,
+                                        onClick = { onPreferLosslessChange(false) },
+                                        label = { Text("MP3") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("quality_mp3_chip"),
+                                    )
+                                    FilterChip(
+                                        selected = autoFetchLyrics,
+                                        onClick = { onAutoFetchLyricsChange(!autoFetchLyrics) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("Auto-Lyrics") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                                        ),
+                                        modifier = Modifier.testTag("auto_lyrics_chip"),
+                                    )
+                                }
+
+                                if (openAlbumDetailState is OpenAlbumDetailUiState.Success) {
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            onDownloadOpenAlbumInOrder(openAlbumDetailState.album, openAlbumDetailState.tracks)
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("download_album_in_order_btn"),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Download All in Order (${openAlbumDetailState.tracks.size})")
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = parsed.complianceNote,
+                                        text = "Saves tracks sequentially into a new matching playlist in Library" +
+                                            if (autoFetchLyrics) " and fetches synced lyrics when available." else ".",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                }
+                            }
+                        }
+                    }
 
-                                    if (hasBatch) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                parsed.batchItems.take(6).forEachIndexed { idx, item ->
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Text(
-                                                            text = "${idx + 1}. ${item.title}",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f),
-                                                        )
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                        Text(
-                                                            text = item.detectedFormat,
-                                                            style = MonoTimeStyle,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                        )
-                                                    }
-                                                }
-                                                if (parsed.batchItems.size > 6) {
+                    when (openAlbumDetailState) {
+                        is OpenAlbumDetailUiState.Loading -> {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Loading ordered tracklist…", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+
+                        is OpenAlbumDetailUiState.Error -> {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = openAlbumDetailState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        is OpenAlbumDetailUiState.Success -> {
+                            items(openAlbumDetailState.tracks, key = { "open_trk_${it.trackNumber}_${it.downloadUrl}" }) { track ->
+                                OpenTrackRow(
+                                    track = track,
+                                    onDownload = { onDownloadSingleOpenTrack(track) },
+                                )
+                            }
+                        }
+
+                        OpenAlbumDetailUiState.Closed -> Unit
+                    }
+                } else {
+                    // Open-access music search bar & preferences
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Public,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "Open Audio Search",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "Internet Archive · Creative Commons & Public Domain",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                OutlinedTextField(
+                                    value = openQuery,
+                                    onValueChange = { openQuery = it },
+                                    placeholder = { Text("Search jazz, lo-fi, ambient, piano, synthwave…") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (openQuery.isNotEmpty()) {
+                                            IconButton(onClick = { openQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_audio_search_input"),
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = preferLossless,
+                                        onClick = { onPreferLosslessChange(true) },
+                                        label = { Text("FLAC / Best") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                    )
+                                    FilterChip(
+                                        selected = !preferLossless,
+                                        onClick = { onPreferLosslessChange(false) },
+                                        label = { Text("MP3") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                    )
+                                    FilterChip(
+                                        selected = autoFetchLyrics,
+                                        onClick = { onAutoFetchLyricsChange(!autoFetchLyrics) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("Auto-Lyrics") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                                        ),
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Button(
+                                    onClick = { onSearchOpenMusic(openQuery) },
+                                    enabled = openQuery.isNotBlank() && openMusicState !is OpenMusicUiState.Loading,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_audio_search_btn"),
+                                ) {
+                                    if (openMusicState is OpenMusicUiState.Loading) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Searching Archive…")
+                                    } else {
+                                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Search Open Music")
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    OPEN_GENRE_CHIPS.forEach { genre ->
+                                        FilterChip(
+                                            selected = openQuery.equals(genre, ignoreCase = true),
+                                            onClick = {
+                                                openQuery = genre
+                                                onSearchOpenMusic(genre)
+                                            },
+                                            label = { Text(genre) },
+                                            modifier = Modifier.testTag("genre_chip_${genre.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    when (openMusicState) {
+                        is OpenMusicUiState.Error -> {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = openMusicState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        is OpenMusicUiState.Success -> {
+                            item {
+                                SectionHeader(
+                                    title = "Results for \"${openMusicState.query}\" (${openMusicState.albums.size})",
+                                    topPadding = 4.dp,
+                                )
+                            }
+                            items(openMusicState.albums, key = { "open_alb_${it.identifier}" }) { album ->
+                                OpenAlbumCard(
+                                    album = album,
+                                    onClick = { onSelectOpenAlbum(album) },
+                                )
+                            }
+                        }
+
+                        else -> {
+                            item {
+                                Text(
+                                    text = "Searches public-domain and Creative Commons music collections (Internet Archive) for legal high-quality FLAC/MP3 downloads with optional synced lyrics via LRCLIB.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SearchModeTab.LINK_PARSER -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Link,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Link Parser & Batch Downloader",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = ".m3u playlists, RSS feeds, multi-URL batches & oEmbed",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
+                                value = linkInput,
+                                onValueChange = { linkInput = it },
+                                placeholder = { Text("Paste direct .mp3/.mp4 URLs (one per line), .m3u playlist, RSS feed, or Spotify/YouTube link") },
+                                minLines = 1,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(14.dp),
+                                trailingIcon = {
+                                    if (linkInput.isNotEmpty()) {
+                                        IconButton(onClick = {
+                                            linkInput = ""
+                                            onClearLinkState()
+                                        }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear URL")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("link_parser_input"),
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FilterChip(
+                                selected = autoFetchLyrics,
+                                onClick = { onAutoFetchLyricsChange(!autoFetchLyrics) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Auto-fetch synced lyrics (LRCLIB)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                                ),
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Button(
+                                onClick = { onParseLink(linkInput) },
+                                enabled = linkInput.isNotBlank() && linkParseState !is LinkParseUiState.Loading,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("parse_link_button"),
+                            ) {
+                                if (linkParseState is LinkParseUiState.Loading) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Analyzing…")
+                                } else {
+                                    Text("Fetch / Parse")
+                                }
+                            }
+
+                            when (linkParseState) {
+                                is LinkParseUiState.Error -> {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = linkParseState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    }
+                                }
+
+                                is LinkParseUiState.Success -> {
+                                    val parsed = linkParseState.result
+                                    val hasBatch = parsed.batchItems.isNotEmpty()
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TrackCoverArt(
+                                                    coverKey = if (parsed.isDirectDownloadable) "analog" else "midnight",
+                                                    coverUri = parsed.thumbnailUrl,
+                                                    modifier = Modifier.size(62.dp),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    FormatBadge(label = parsed.sourceKind.label)
+                                                    Spacer(modifier = Modifier.height(4.dp))
                                                     Text(
-                                                        text = "…and ${parsed.batchItems.size - 6} more track(s)",
-                                                        style = MonoTimeStyle,
+                                                        text = parsed.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = parsed.artist +
+                                                            if (parsed.contentLengthBytes > 0) " · ${FormatUtils.formatBytes(parsed.contentLengthBytes)}" else "",
+                                                        style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
                                                 }
                                             }
-                                        }
-                                    }
 
-                                    if (parsed.isDirectDownloadable) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        if (!hasBatch) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                listOf("MP3", "MP4").forEach { fmt ->
-                                                    FilterChip(
-                                                        selected = selectedFormat == fmt,
-                                                        onClick = { selectedFormat = fmt },
-                                                        label = { Text(fmt) },
-                                                    )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Text(
+                                                text = parsed.complianceNote,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+
+                                            if (hasBatch) {
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        parsed.batchItems.take(6).forEachIndexed { idx, item ->
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Text(
+                                                                    text = "${idx + 1}. ${item.title}",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f),
+                                                                )
+                                                                Spacer(modifier = Modifier.width(8.dp))
+                                                                Text(
+                                                                    text = item.detectedFormat,
+                                                                    style = MonoTimeStyle,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                )
+                                                            }
+                                                        }
+                                                        if (parsed.batchItems.size > 6) {
+                                                            Text(
+                                                                text = "…and ${parsed.batchItems.size - 6} more track(s)",
+                                                                style = MonoTimeStyle,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                        }
-                                        Button(
-                                            onClick = { onStartDownload(parsed, selectedFormat) },
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("start_direct_download_btn"),
-                                        ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                if (hasBatch) "Download All (${parsed.batchItems.size})"
-                                                else "Download $selectedFormat Offline"
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = { onSaveBookmark(parsed) },
-                                                shape = CircleShape,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("save_link_bookmark_btn"),
-                                            ) {
-                                                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Save Card")
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(parsed.originalUrl)))
+
+                                            if (parsed.isDirectDownloadable) {
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                if (!hasBatch) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        listOf("MP3", "MP4").forEach { fmt ->
+                                                            FilterChip(
+                                                                selected = selectedFormat == fmt,
+                                                                onClick = { selectedFormat = fmt },
+                                                                label = { Text(fmt) },
+                                                            )
+                                                        }
                                                     }
-                                                },
-                                                shape = CircleShape,
-                                            ) {
-                                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Open")
+                                                    Spacer(modifier = Modifier.height(8.dp))
+                                                }
+                                                Button(
+                                                    onClick = { onStartDownload(parsed, selectedFormat) },
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("start_direct_download_btn"),
+                                                ) {
+                                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        if (hasBatch) "Download All in Order (${parsed.batchItems.size})"
+                                                        else "Download $selectedFormat Offline"
+                                                    )
+                                                }
+                                            } else {
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = { onSaveBookmark(parsed) },
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("save_link_bookmark_btn"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Save Card")
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            runCatching {
+                                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(parsed.originalUrl)))
+                                                            }
+                                                        },
+                                                        shape = CircleShape,
+                                                    ) {
+                                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Open")
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
+
+                                else -> Unit
                             }
                         }
+                    }
+                }
+            }
 
-                        else -> Unit
+            SearchModeTab.LIBRARY -> {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = { Text("Search tracks, artists, albums, lyrics…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_query_input"),
+                    )
+                }
+
+                if (searchQuery.isNotBlank()) {
+                    item {
+                        SectionHeader(title = "Library Matches (${matchingTracks.size})", topPadding = 4.dp)
+                    }
+                    if (matchingTracks.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No offline tracks matched \"$searchQuery\".",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        items(matchingTracks, key = { "search_${it.id}" }) { track ->
+                            TrackListRow(
+                                track = track,
+                                isActive = track.id == currentTrackId,
+                                isPlaying = playback.isPlaying && track.id == currentTrackId,
+                                onPlayClick = { onPlayTrack(track, matchingTracks, false) },
+                                onFavoriteClick = { onToggleFavorite(track) },
+                                onMoreClick = { onMoreClick(track) },
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        Text(
+                            text = "Tip: You can search inside synced lyrics too, e.g. \"obsidian\" or \"horizon\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Downloads Queue
+        // Downloads Queue (always visible when active across tabs)
         if (downloads.isNotEmpty()) {
             item {
-                SectionHeader(title = "Downloads", topPadding = 6.dp)
+                SectionHeader(title = "Download Queue (${downloads.size})", topPadding = 6.dp)
             }
             items(downloads, key = { "dl_${it.id}" }) { task ->
                 DownloadTaskCard(
@@ -450,15 +932,140 @@ fun SearchScreen(
                 )
             }
         }
+    }
+}
 
-        // Quick hint chips when search is empty
-        if (searchQuery.isBlank() && downloads.isEmpty()) {
-            item {
+@Composable
+private fun OpenAlbumCard(
+    album: OpenAudioAlbumResult,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag("open_album_${album.identifier}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrackCoverArt(
+                coverKey = "amber",
+                coverUri = album.coverUrl,
+                modifier = Modifier.size(60.dp),
+                shape = RoundedCornerShape(12.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FormatBadge(label = album.licenseLabel)
+                    if (album.year.isNotBlank()) {
+                        Text(
+                            text = album.year,
+                            style = MonoTimeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Tip: You can search inside synced lyrics too, e.g. \"obsidian\" or \"horizon\".",
+                    text = album.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = album.artist,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Album,
+                contentDescription = "View album tracks",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpenTrackRow(
+    track: OpenAudioTrack,
+    onDownload: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(14.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = String.format(java.util.Locale.US, "%02d", track.trackNumber),
+                style = MonoTimeStyle,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.width(28.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${track.format} · ${track.bitrateLabel}",
+                        style = MonoTimeStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (track.sizeBytes > 0L) {
+                        Text(
+                            text = "· ${FormatUtils.formatBytes(track.sizeBytes)}",
+                            style = MonoTimeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (track.durationMs > 0L) {
+                        Text(
+                            text = "· ${FormatUtils.formatTime(track.durationMs)}",
+                            style = MonoTimeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onDownload,
+                modifier = Modifier.testTag("download_open_track_${track.trackNumber}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "Download ${track.title}",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
